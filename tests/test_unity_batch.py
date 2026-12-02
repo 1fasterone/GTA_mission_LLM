@@ -428,6 +428,19 @@ _HOLD_LOCK = (
 )
 
 
+# A launcher-shaped parent: runs the rest of its argv as its own child, waits
+# for it and exits with its code, as a Windows venv's python.exe does. Through
+# it a process's Popen.pid is never its os.getpid() on any platform, so the
+# tests that care see the Windows venv case on Linux CI too.
+_LAUNCH = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))"
+_PYTHON_SHAPES = ["direct", "launched"]
+
+
+def _python(shape: str) -> list[str]:
+    """The command prefix that starts Python `direct`ly or behind a launcher."""
+    return [sys.executable] if shape == "direct" else [sys.executable, "-c", _LAUNCH, sys.executable]
+
+
 @dataclass
 class _Holder:
     """A process holding a batch's driver lock.
@@ -435,7 +448,7 @@ class _Holder:
     `pid` is the interpreter that took the lock, as it reports itself. It is
     not always `proc.pid`: on Windows a venv's python.exe is a launcher that
     runs the real interpreter as its own child, so `Popen.pid` names the
-    launcher. On Linux the two are the same process.
+    launcher. On Linux the two are the same process unless `_LAUNCH` is used.
     """
     proc: subprocess.Popen[str]
     pid: int
@@ -447,13 +460,16 @@ def _kill_hard(pid: int) -> None:
     os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
 
 
-@pytest.fixture
-def lock_holder():
-    """A real second process holding a batch's driver lock, its whole chain killed hard at the end."""
+@pytest.fixture(params=_PYTHON_SHAPES)
+def lock_holder(request):
+    """A real second process holding a batch's driver lock, its whole chain killed hard at the end.
+
+    Run once started directly and once behind a launcher-shaped parent.
+    """
     holders: list[_Holder] = []
 
     def start(batch: Batch) -> _Holder:
-        proc = subprocess.Popen([sys.executable, "-c", _HOLD_LOCK, str(batch.path)],
+        proc = subprocess.Popen(_python(request.param) + ["-c", _HOLD_LOCK, str(batch.path)],
                                 cwd=str(ub.REPO_ROOT), stdout=subprocess.PIPE, text=True)
         assert proc.stdout is not None
         line = proc.stdout.readline().strip()
@@ -683,8 +699,9 @@ def test_a_driver_killed_hard_releases_the_batch(tmp_path, lock_holder):
     holder = lock_holder(batch)
     assert batch.live_driver_pid() == holder.pid
     _kill_hard(holder.pid)     # the process holding the lock; no cleanup code runs
-    # Linux: reaps the holder, so no zombie keeps its pid. Windows: a venv
-    # launcher exits only after the interpreter it waits on has exited.
+    # Direct on Linux: reaps the holder, so no zombie keeps its pid. Behind a
+    # launcher (a Windows venv, or `_LAUNCH`): each launcher reaps and exits
+    # only after the process it waits on has exited.
     holder.proc.wait()
     assert not pid_alive(holder.pid)
     assert json.loads(batch.lock_path.read_text(encoding="utf-8"))["pid"] == holder.pid
@@ -741,7 +758,8 @@ _SPAWN_AND_HANG = (
 )
 
 
-def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_path):
+@pytest.mark.parametrize("shape", _PYTHON_SHAPES)
+def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_path, shape):
     # On Windows a venv's python.exe is a launcher that runs the interpreter as
     # its own child, so the pid run_child records (a run's `child_pid`) is the
     # launcher's, not the interpreter's. It is still the right handle: the
@@ -749,6 +767,7 @@ def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_
     # alive, and kill_tree walks the tree from it to the interpreter and to
     # whatever that started (Unity, Blender). Killing the launcher alone would
     # not reach a grandchild, which leaves the launcher's job object.
+    # `launched` puts a launcher in front on every platform.
     started: list[int] = []
     seen: dict[str, Any] = {}
 
@@ -757,7 +776,7 @@ def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_
             seen["pids"] = [int(p) for p in line.split()[1:]]
             seen["recorded_alive"] = python_alive(started[0])
 
-    outcome = ub.run_child([sys.executable, "-c", _SPAWN_AND_HANG], cwd=tmp_path,
+    outcome = ub.run_child(_python(shape) + ["-c", _SPAWN_AND_HANG], cwd=tmp_path,
                            log_path=tmp_path / "child.log", stall_seconds=3.0,
                            on_line=on_line, on_start=started.append, poll_seconds=0.1)
     assert outcome.stalled
