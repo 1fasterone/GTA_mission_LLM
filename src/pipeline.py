@@ -20,7 +20,7 @@ from .resolver           import (ModelResolver, _load_lookups,
                                 pick_model_deterministic)
 from .llm_boundary       import freeze, thaw
 from .llm_budgets        import (GTA5_CONCEPT, GTA5_FILL, ReplyTruncatedError,
-                                 reply_truncated)
+                                 context_wall, reply_truncated)
 from .mission_schema     import MissionSchema, MissionObject
 from .code_generator     import CodeGenerator
 from .prompts            import (
@@ -530,10 +530,16 @@ class MissionPipeline:
             )
         except ValueError as exc:
             if reply_truncated(self.llm):
-                raise GTA5_CONCEPT.truncated(concept_max_tokens, 0) from exc
+                raise GTA5_CONCEPT.truncated(
+                    concept_max_tokens, 0,
+                    wall=context_wall(self.llm, concept_max_tokens),
+                ) from exc
             raise
         if reply_truncated(self.llm):
-            raise GTA5_CONCEPT.truncated(concept_max_tokens, len(concept or ""))
+            raise GTA5_CONCEPT.truncated(
+                concept_max_tokens, len(concept or ""),
+                wall=context_wall(self.llm, concept_max_tokens),
+            )
         self._ok(f"{len(concept)} chars of story generated")
         if self.show_prompts:
             console.print(concept)
@@ -576,7 +582,10 @@ class MissionPipeline:
                 # 2026-07-12: a cut-off fill validates with its vehicles list
                 # cut mid-entry and no objects at all).
                 if reply_truncated(self.llm):
-                    raise GTA5_FILL.truncated(fill_max_tokens, len(schema_raw or ""))
+                    raise GTA5_FILL.truncated(
+                        fill_max_tokens, len(schema_raw or ""),
+                        wall=context_wall(self.llm, fill_max_tokens),
+                    )
                 schema_dict = self.llm.extract_json(schema_raw)
                 schema = MissionSchema.model_validate(schema_dict)
                 break

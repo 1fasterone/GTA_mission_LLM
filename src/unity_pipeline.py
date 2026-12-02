@@ -18,8 +18,9 @@ from rich.panel   import Panel
 
 from .backends           import make_chat_client, make_rag_client
 from .llm_budgets        import (ReplyTruncatedError, concept_tokens,
-                                 concept_truncated, reply_truncated,
-                                 schema_fill_tokens, schema_fill_truncated)
+                                 concept_truncated, context_wall,
+                                 reply_truncated, schema_fill_tokens,
+                                 schema_fill_truncated)
 from .micro_pipeline     import to_pascal
 from .unity_schema       import (NORMALIZATION_META_KEY, UnityPackage,
                                  UnitySchema, UnityScript, is_embodied,
@@ -1988,11 +1989,16 @@ class UnityPipeline:
                     )
                 except ValueError as exc:
                     if reply_truncated(self.llm):
-                        raise concept_truncated(concept_max_tokens, 0) from exc
+                        raise concept_truncated(
+                            concept_max_tokens, 0,
+                            wall=context_wall(self.llm, concept_max_tokens),
+                        ) from exc
                     raise
                 if reply_truncated(self.llm):
-                    raise concept_truncated(concept_max_tokens,
-                                            len(concept or ""))
+                    raise concept_truncated(
+                        concept_max_tokens, len(concept or ""),
+                        wall=context_wall(self.llm, concept_max_tokens),
+                    )
                 diagnostics.concept = concept
                 diagnostics.concept_source = "llm"
                 self._ok(f"{len(concept)} chars of project concept generated")
@@ -2092,8 +2098,10 @@ class UnityPipeline:
                     # (the run 03 reply validates with no entities and no
                     # missions).
                     if reply_truncated(self.llm):
-                        raise schema_fill_truncated(fill_max_tokens,
-                                                    len(schema_raw or ""))
+                        raise schema_fill_truncated(
+                            fill_max_tokens, len(schema_raw or ""),
+                            wall=context_wall(self.llm, fill_max_tokens),
+                        )
                     schema_dict = self.llm.extract_json(schema_raw)
                     # Normalization reports are compiler-owned provenance. A
                     # schema-fill may not pre-author a clean bill of health or
