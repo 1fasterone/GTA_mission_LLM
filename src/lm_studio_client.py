@@ -25,6 +25,8 @@ import time
 import httpx
 from rich.console import Console
 
+from .llm_budgets import context_wall_of, context_wall_remedy, usage_count
+
 console = Console()
 log = logging.getLogger(__name__)
 
@@ -228,6 +230,14 @@ class LMStudioClient:
         # one sequential pipeline run (no concurrent calls), so instance state
         # here is safe the same way _REASONING_IGNORED's module state is.
         self.last_finish_reason: str | None = None
+        # The same reply's own usage counts, and the max_tokens it was sent
+        # with. A "length" reply that wrote fewer tokens than its cap was
+        # stopped by the model's loaded context, not by the cap
+        # (src/llm_budgets.py context_wall). None when the backend reports no
+        # usage: nothing about the context size is guessed.
+        self.last_prompt_tokens: int | None = None
+        self.last_completion_tokens: int | None = None
+        self.last_max_tokens: int | None = None
         # Do not evict a model when this client was only constructed for an
         # offline/no-LLM path.  A positive count proves this run used it.
         self.chat_calls = 0
@@ -486,6 +496,13 @@ class LMStudioClient:
         """
         self.chat_calls += 1
         self.released = False
+        # Per-reply state describes THIS call. A call that raises before a
+        # reply arrives (HTTP error, timeout) must not leave the previous
+        # reply's "length" behind for a caller's reply_truncated() check.
+        self.last_finish_reason = None
+        self.last_prompt_tokens = None
+        self.last_completion_tokens = None
+        self.last_max_tokens = None
         payload = self._build_payload(system, user, temperature, thinking, seed,
                                       max_tokens, json_mode=json_mode,
                                       json_schema=json_schema, images=images)
@@ -552,12 +569,29 @@ class LMStudioClient:
         # instance (not returned) so extract_json() can use it without a
         # signature change, and every existing call site stays untouched.
         self.last_finish_reason = choice.get("finish_reason")
+        usage = body.get("usage") or {}
+        self.last_prompt_tokens = usage_count(usage.get("prompt_tokens"))
+        self.last_completion_tokens = usage_count(usage.get("completion_tokens"))
+        self.last_max_tokens = payload["max_tokens"]
         if self.last_finish_reason == "length":
-            log.warning(
-                "%s cut off generation at max_tokens=%d for model '%s' "
-                "(finish_reason=length) — the reply may be truncated.",
-                self.base_url, payload["max_tokens"], self.model,
-            )
+            wall = context_wall_of(self.last_prompt_tokens,
+                                   self.last_completion_tokens,
+                                   self.last_max_tokens)
+            if wall is not None:
+                log.warning(
+                    "%s cut off generation for model '%s' at its %d-token "
+                    "loaded context (prompt %d + completion %d), below "
+                    "max_tokens=%d (finish_reason=length) — the reply is "
+                    "truncated. Load the model with a larger context.",
+                    self.base_url, self.model, wall.total, wall.prompt,
+                    wall.completion, payload["max_tokens"],
+                )
+            else:
+                log.warning(
+                    "%s cut off generation at max_tokens=%d for model '%s' "
+                    "(finish_reason=length) — the reply may be truncated.",
+                    self.base_url, payload["max_tokens"], self.model,
+                )
 
         # A model that cannot switch reasoning OFF is unusable for this
         # pipeline, and nothing in the API response says so directly — the
@@ -668,6 +702,23 @@ class LMStudioClient:
             try:
                 return _loads(_rebalance(text, start))
             except json.JSONDecodeError:
+                wall = (context_wall_of(self.last_prompt_tokens,
+                                        self.last_completion_tokens,
+                                        self.last_max_tokens)
+                        if self.last_finish_reason == "length" else None)
+                if wall is not None:
+                    # Server-confirmed too, but the reply wrote fewer tokens
+                    # than its cap: the loaded context stopped it (live
+                    # 2026-11-26: Unity fills of ~7,800 tokens against a
+                    # 17,152-token context). Neither a runaway nor the cap.
+                    raise ValueError(
+                        f"JSON truncated and could not be repaired.\n"
+                        f"CONFIRMED: the server stopped generation at the "
+                        f"model's loaded context (finish_reason=length), not "
+                        f"at max_tokens. "
+                        f"{context_wall_remedy(wall, self.last_max_tokens or 0)}\n"
+                        f"Tail: ...{text[-200:]}"
+                    )
                 if self.last_finish_reason == "length":
                     # Server-confirmed, not inferred: the response really was
                     # cut off at max_tokens, not just malformed on its own.

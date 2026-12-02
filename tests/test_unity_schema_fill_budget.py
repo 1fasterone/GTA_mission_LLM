@@ -336,3 +336,63 @@ def test_extract_json_no_longer_prescribes_a_bigger_cap_for_a_confirmed_cut_off(
     message = str(excinfo.value)
     assert "Raise lm_studio.max_tokens" not in message
     assert "runaway" in message
+
+
+# ── a fill cut off by the loaded context, not the cap ──────────────────────────
+
+# Measured usage (not reply content) of the first 2026-11-26 cut-off in the LM
+# Studio server log: a Unity fill stopped at 7,872 completion tokens with a
+# 9,280-token prompt, 17,152 in all, the context the model was loaded with.
+_WALL_PROMPT, _WALL_COMPLETION = 9280, 7872
+
+
+def test_a_fill_cut_off_by_the_loaded_context_says_so_and_the_colder_retry_runs(tmp_path):
+    # The cut-off reply is the healthy test fill's own first half (engineer-
+    # authored). The client records each fill's usage the way
+    # LMStudioClient.chat does.
+    healthy = _healthy_fill()
+    pipeline = _pipeline(tmp_path)
+    server, parsed = _wire(pipeline, (healthy[: len(healthy) // 2], "length"),
+                           (healthy, "stop"))
+    usage = [(_WALL_PROMPT, _WALL_COMPLETION), (_WALL_PROMPT, 900)]
+
+    def _with_usage(**kw):
+        is_fill = kw.get("system") == UNITY_SCHEMA_FILL_SYSTEM
+        reply = server(**kw)
+        prompt, completion = usage.pop(0) if is_fill else (None, None)
+        pipeline.llm.last_prompt_tokens, pipeline.llm.last_completion_tokens = prompt, completion
+        return reply
+
+    pipeline.llm.chat = MagicMock(side_effect=_with_usage)
+    with pytest.raises(RuntimeError, match="stop after the fill"):
+        pipeline.run(_PROMPT)
+
+    assert server.fill_max_tokens == [SCHEMA_FILL_TOKENS, SCHEMA_FILL_TOKENS]
+    assert parsed == [healthy]                       # the cut-off half never parsed
+    first, second = pipeline.run_diagnostics.fill_attempts
+    assert first["error_type"] == "ReplyTruncatedError"
+    assert first["error"].startswith(
+        "Step 3 schema fill reply cut off by the model's 17,152-token loaded context "
+        "at 7,872 tokens, below its 15,000-token cap (finish_reason=length)")
+    need = _WALL_PROMPT + SCHEMA_FILL_TOKENS
+    assert f"`lms load <model> --context-length {need}`" in first["error"]
+    # The cap never fired: neither the runaway remedy nor the large-fill hint.
+    assert "runaway" not in first["error"]
+    assert "large healthy fill" not in first["error"]
+    assert second["error"] is None
+    (warning,) = [w for w in pipeline.run_diagnostics.warnings
+                  if w.startswith("schema fill attempt 1:")]
+    assert "loaded context" in warning and warning.endswith("Retrying colder.")
+
+
+def test_extract_json_names_a_confirmed_context_wall():
+    client = LMStudioClient("http://localhost:1234/v1")
+    client.last_finish_reason = "length"
+    client.last_prompt_tokens, client.last_completion_tokens = _WALL_PROMPT, _WALL_COMPLETION
+    client.last_max_tokens = SCHEMA_FILL_TOKENS
+    with pytest.raises(ValueError, match="CONFIRMED") as excinfo:
+        client.extract_json('{"a": tru')     # unrepairable, so the error fires
+    message = str(excinfo.value)
+    assert "the model's loaded context (finish_reason=length), not at max_tokens" in message
+    assert "17,152-token context" in message
+    assert "runaway" not in message

@@ -37,6 +37,12 @@ that never reaches `extract_json`'s bracket-closing repair. That repair is not
 hypothetical: a GTA5 fill and an NPC-dialog micro fill cut off in July 2026
 both validate as schemas with whole sections missing.
 
+Not every cut-off is the cap's doing. When prompt plus completion fills the
+model's loaded context first, the server reports `finish_reason == "length"`
+too, with fewer completion tokens than the cap. `context_wall` tells the two
+apart from the reply's own usage, and the error then names the loaded context
+and the size to load instead of blaming the cap or calling it a runaway.
+
 The Step 2 concept is the one call per pipeline that reasons, so a reasoning
 loop there also ran to the context wall. The Unity, GTA5 and micro concepts
 each have a `ConceptBudget`, and a concept cut off at its cap raises
@@ -92,23 +98,47 @@ MICRO_CODE_TOKENS = 6000
 DIALOG_DEFAULT_LINES = 6
 
 
-class ReplyTruncatedError(ValueError):
-    """The server cut a reply off at its cap (`finish_reason == "length"`).
+@dataclass(frozen=True)
+class ContextWall:
+    """A cut-off reply that the model's loaded context stopped, not its cap.
 
-    A `ValueError`, so a caller's existing "this attempt failed" handling
-    catches it, and that caller retries. The reply is never parsed or
-    repaired. A cut-off reply that `extract_json` bracket-closes can still
-    validate as a schema with whole sections missing.
+    `prompt` and `completion` are the reply's own `usage` counts. Their sum is
+    the context the model was loaded with.
     """
 
-    def __init__(self, purpose: str, max_tokens: int, chars: int, remedy: str):
+    prompt: int
+    completion: int
+
+    @property
+    def total(self) -> int:
+        return self.prompt + self.completion
+
+
+class ReplyTruncatedError(ValueError):
+    """The server cut a reply off (`finish_reason == "length"`).
+
+    Usually at the call's cap. With `wall`, at the model's loaded context
+    instead, before the cap was reached. A `ValueError`, so a caller's
+    existing "this attempt failed" handling catches it, and that caller
+    retries. The reply is never parsed or repaired. A cut-off reply that
+    `extract_json` bracket-closes can still validate as a schema with whole
+    sections missing.
+    """
+
+    def __init__(self, purpose: str, max_tokens: int, chars: int, remedy: str,
+                 *, wall: Optional[ContextWall] = None):
         self.purpose = purpose
         self.max_tokens = max_tokens
         self.chars = chars
+        self.wall = wall
+        if wall is None:
+            where = f"at its {max_tokens:,}-token cap"
+        else:
+            where = (f"by the model's {wall.total:,}-token loaded context at "
+                     f"{wall.completion:,} tokens, below its {max_tokens:,}-token cap")
         super().__init__(
-            f"{purpose} reply cut off at its {max_tokens:,}-token cap "
-            f"(finish_reason=length) after {chars:,} chars; discarded unparsed. "
-            f"{remedy}"
+            f"{purpose} reply cut off {where} (finish_reason=length) after "
+            f"{chars:,} chars; discarded unparsed. {remedy}"
         )
 
 
@@ -116,6 +146,61 @@ def _positive_int(value: Any) -> Optional[int]:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         return None
     return value
+
+
+def usage_count(value: Any) -> Optional[int]:
+    """A usage count, or None when the backend reported none (or a test double)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+# A cap cut and a context-wall cut both report finish_reason=length. Only the
+# usage tells them apart. Measured over every LM Studio server log to
+# 2026-11-29 (284 replies cut off): a cap cut reports completion_tokens exactly
+# equal to its cap (8,192 alone, 144 times). 35 replies instead stopped at one
+# of four recurring prompt-plus-completion totals, each with a different
+# completion count: 11,008 (x7), 13,056 (x14), 17,152 (x6) and 32,768 (x8).
+# Those totals are the context the model was loaded with that day. The six 17,152 cuts of 2026-11-26
+# were Unity fills of 7,753-7,957 tokens, healthy sizes, reported as "cut off
+# at its cap" until this check.
+def context_wall_of(prompt_tokens: Any, completion_tokens: Any,
+                    max_tokens: Any) -> Optional[ContextWall]:
+    """The context wall a cut-off reply hit, or None when its cap cut it.
+
+    The reply stopped at the loaded context when it wrote fewer tokens than
+    its cap. Nothing about the context size is guessed: a missing or
+    non-integer count (a backend that reports no usage) returns None, and the
+    caller keeps the cap wording.
+    """
+    prompt = _positive_int(prompt_tokens)
+    completion = usage_count(completion_tokens)
+    cap = _positive_int(max_tokens)
+    if prompt is None or completion is None or cap is None or completion >= cap:
+        return None
+    return ContextWall(prompt=prompt, completion=completion)
+
+
+def context_wall(llm: Any, max_tokens: int) -> Optional[ContextWall]:
+    """`context_wall_of` for the client's last reply, if it was cut off."""
+    if not reply_truncated(llm):
+        return None
+    return context_wall_of(getattr(llm, "last_prompt_tokens", None),
+                           getattr(llm, "last_completion_tokens", None),
+                           max_tokens)
+
+
+def context_wall_remedy(wall: ContextWall, max_tokens: int) -> str:
+    """How to give a reply that hit `wall` room to reach its cap."""
+    need = wall.prompt + max_tokens
+    return (
+        f"The cap did not stop this reply: its prompt ({wall.prompt:,} tokens) "
+        f"plus completion ({wall.completion:,}) filled the {wall.total:,}-token "
+        f"context the model was loaded with. Load the model with a context "
+        f"length of at least {need:,} (this prompt plus the cap): LM Studio's "
+        f"Context Length setting, or `lms load <model> --context-length "
+        f"{need}`; on Ollama, num_ctx. Changing max_tokens does not help."
+    )
 
 
 def _raise_configured_cap(tokens: int) -> str:
@@ -164,6 +249,16 @@ class _CallBudget:
             caps.append(client_cap)
         return min(caps)
 
+    def _context_wall_error(self, max_tokens: int, chars: int,
+                            wall: ContextWall) -> ReplyTruncatedError:
+        """The error for this call's reply stopped by the loaded context.
+
+        The cap never fired, so neither the config remedy nor the runaway
+        remedy applies, and the reply's length says nothing about a loop.
+        """
+        return ReplyTruncatedError(self.purpose, max_tokens, chars,
+                                   context_wall_remedy(wall, max_tokens), wall=wall)
+
 
 @dataclass(frozen=True)
 class FillBudget(_CallBudget):
@@ -183,10 +278,13 @@ class FillBudget(_CallBudget):
 
     large_fill_hint: str = ""
 
-    def truncated(self, max_tokens: int, chars: int) -> ReplyTruncatedError:
+    def truncated(self, max_tokens: int, chars: int, *,
+                  wall: Optional[ContextWall] = None) -> ReplyTruncatedError:
         """The error for this fill's reply cut off at `max_tokens`.
 
-        The remedy depends on where the cap came from. A cap below the
+        With `wall` (see `context_wall`), the loaded context stopped the reply
+        before the cap, and the remedy is a larger context. Otherwise the
+        remedy depends on where the cap came from. A cap below the
         measured budget came from the config, and the remedy is to raise the
         config to the budget, which the fill never exceeds. At the budget, the
         reply was longer than any healthy fill measured: about three times
@@ -196,6 +294,8 @@ class FillBudget(_CallBudget):
         Raising the cap helps neither. Where the cap sits close to the healthy
         max, `large_fill_hint` names the other possible cause.
         """
+        if wall is not None:
+            return self._context_wall_error(max_tokens, chars, wall)
         if max_tokens < self.tokens:
             remedy = (
                 f"The cap came from the configured max_tokens, which is below "
@@ -235,18 +335,22 @@ class ConceptBudget(_CallBudget):
 
     skip_reasoning: str = ""
 
-    def truncated(self, max_tokens: int, chars: int) -> ReplyTruncatedError:
+    def truncated(self, max_tokens: int, chars: int, *,
+                  wall: Optional[ContextWall] = None) -> ReplyTruncatedError:
         """The error for this concept's reply cut off at `max_tokens`.
 
-        `chars` is 0 when the cap landed inside the reasoning and no brief was
-        written. As with the fills, the remedy depends on where the cap came
-        from. A cap below the measured budget came from the config: all eight
-        GTA5 concepts ever cut off (2026-05) were cut by a config cap of 2,000
-        or 4,096, below what a healthy concept needs. At the budget, the reply
-        outran every healthy concept measured, so it is a runaway, or a
-        different model that reasons longer than the one the budget was sized
-        for.
+        `chars` is 0 when the cut landed inside the reasoning and no brief was
+        written. As with the fills, `wall` means the loaded context stopped
+        the reply before the cap. Otherwise the remedy depends on where the
+        cap came from. A cap below the measured budget came from the config:
+        all eight GTA5 concepts ever cut off (2026-05) were cut by a config cap
+        of 2,000 or 4,096, below what a healthy concept needs. At the budget,
+        the reply outran every healthy concept measured, so it is a runaway, or
+        a different model that reasons longer than the one the budget was
+        sized for.
         """
+        if wall is not None:
+            return self._context_wall_error(max_tokens, chars, wall)
         if max_tokens < self.tokens:
             remedy = (
                 f"The cap came from the configured max_tokens, which is below "
@@ -377,9 +481,10 @@ def schema_fill_tokens(*, visual_compile: bool, configured: Any = None) -> int:
     return UNITY_FILL.cap(configured=configured, extra=extra)
 
 
-def schema_fill_truncated(max_tokens: int, chars: int) -> ReplyTruncatedError:
+def schema_fill_truncated(max_tokens: int, chars: int, *,
+                          wall: Optional[ContextWall] = None) -> ReplyTruncatedError:
     """The error for a Unity Step 3 fill reply cut off at `max_tokens`."""
-    return UNITY_FILL.truncated(max_tokens, chars)
+    return UNITY_FILL.truncated(max_tokens, chars, wall=wall)
 
 
 # Names the Unity concept and its tests import.
@@ -392,18 +497,22 @@ def concept_tokens(*, configured: Any = None) -> int:
     return UNITY_CONCEPT.cap(configured=configured)
 
 
-def concept_truncated(max_tokens: int, chars: int) -> ReplyTruncatedError:
+def concept_truncated(max_tokens: int, chars: int, *,
+                      wall: Optional[ContextWall] = None) -> ReplyTruncatedError:
     """The error for a Unity Step 2 concept reply cut off at `max_tokens`.
 
     A cut-off concept is never handed to Step 3: a brief that stops
-    mid-sentence, or one that is empty because the cap landed inside the
+    mid-sentence, or one that is empty because the cut landed inside the
     reasoning, would be filled as if it were whole (see `ConceptBudget`).
     """
-    return UNITY_CONCEPT.truncated(max_tokens, chars)
+    return UNITY_CONCEPT.truncated(max_tokens, chars, wall=wall)
 
 
 def reply_truncated(llm: Any) -> bool:
-    """True when the client reports the last reply was cut off at max_tokens."""
+    """True when the client reports the last reply was cut off.
+
+    At its max_tokens, or at the loaded context (see `context_wall`).
+    """
     return getattr(llm, "last_finish_reason", None) == "length"
 
 
@@ -416,6 +525,17 @@ def capped_chat(llm: Any, *, purpose: str, max_tokens: int, **kwargs: Any) -> Op
     """
     raw = llm.chat(max_tokens=max_tokens, **kwargs)
     if reply_truncated(llm):
+        wall = context_wall(llm, max_tokens)
+        if wall is not None:
+            log.warning(
+                "[llm.budget] %s: reply cut off by the model's %d-token loaded "
+                "context at %d tokens, below its %d-token cap "
+                "(finish_reason=length), and discarded, never parsed as "
+                "complete. %s",
+                purpose, wall.total, wall.completion, max_tokens,
+                context_wall_remedy(wall, max_tokens),
+            )
+            return None
         log.warning(
             "[llm.budget] %s: reply cut off at its %d-token cap "
             "(finish_reason=length) and discarded, never parsed as complete. "

@@ -201,3 +201,33 @@ def test_the_concept_remedy_depends_on_where_the_cap_came_from():
     small = concept_truncated(4096, 9_000)
     assert "Raise lm_studio.max_tokens to 12,000" in str(small)
     assert "runaway" not in str(small)
+
+
+# ── a concept cut off by the loaded context, not the cap ───────────────────────
+
+def test_a_concept_cut_off_by_the_loaded_context_names_the_context(tmp_path):
+    # The client records the reply's usage the way LMStudioClient.chat does:
+    # 1,748 completion tokens is far below the 12,000 cap, and prompt plus
+    # completion is the 4,096-token context the model was loaded with.
+    pipeline = _pipeline(tmp_path)
+    server = _wire(pipeline, ("A rain-soaked cyberpunk city where a bounty", "length"))
+    concept_call = pipeline.llm.chat.side_effect
+
+    def _with_usage(**kw):
+        reply = concept_call(**kw)
+        pipeline.llm.last_prompt_tokens, pipeline.llm.last_completion_tokens = 2_348, 1_748
+        return reply
+
+    pipeline.llm.chat = MagicMock(side_effect=_with_usage)
+    with pytest.raises(ReplyTruncatedError) as excinfo:
+        pipeline.run(_PROMPT)
+
+    message = str(excinfo.value)
+    assert message.startswith("Step 2 concept reply cut off by the model's 4,096-token "
+                              "loaded context at 1,748 tokens, below its 12,000-token cap")
+    assert f"context length of at least {2_348 + CONCEPT_TOKENS:,}" in message
+    assert "runaway" not in message and "--no-think" not in message
+    assert server.fill_calls == 0
+    report = _report(tmp_path)
+    assert report["failure"]["category"] == "reply_truncated"
+    assert "loaded context" in report["failure"]["remedy"]

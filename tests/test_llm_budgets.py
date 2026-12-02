@@ -280,3 +280,38 @@ def test_the_audit_flags_an_uncapped_call():
     finder = _ChatCallFinder("src/example.py")
     finder.visit(ast.parse(source))
     assert finder.found == {("src/example.py", "concept"): 1}
+
+
+class _WallLLM(RecordingLLM):
+    """A reply cut off by the loaded context: it reports usage below its cap.
+
+    The usage is what `LMStudioClient.chat` records from the server's reply.
+    """
+
+    def __init__(self, reply: str, prompt: int):
+        super().__init__(reply, finish_reason="length")
+        self.prompt = prompt
+        self.last_prompt_tokens: int | None = None
+        self.last_completion_tokens: int | None = None
+
+    def chat(self, **kw):
+        reply = super().chat(**kw)
+        self.last_prompt_tokens = self.prompt
+        self.last_completion_tokens = (kw["max_tokens"] or 2) // 2
+        return reply
+
+
+@pytest.mark.parametrize("label,reply,call,cap,is_failure", _CASES, ids=_IDS)
+def test_a_reply_cut_off_by_the_loaded_context_is_rejected_and_named(
+        label, reply, call, cap, is_failure, caplog):
+    llm = _WallLLM(reply, prompt=1_000)
+    with caplog.at_level(logging.WARNING, logger="src.llm_budgets"):
+        result = call(llm)
+    assert is_failure(result), f"{label}: a truncated reply was parsed as complete"
+    (record,) = [r for r in caplog.records if "[llm.budget]" in r.getMessage()]
+    message = record.getMessage()
+    total = 1_000 + cap // 2
+    assert f"cut off by the model's {total}-token loaded context at {cap // 2} tokens" in message
+    assert f"below its {cap}-token cap" in message, label
+    assert f"context length of at least {1_000 + cap:,}" in message
+    assert "runaway" not in message, label

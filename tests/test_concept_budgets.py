@@ -38,6 +38,7 @@ from src.llm_budgets import (
     UNITY_CONCEPT,
     UNITY_FILL,
     ConceptBudget,
+    ContextWall,
     ReplyTruncatedError,
     concept_tokens,
     concept_truncated,
@@ -464,3 +465,76 @@ def test_the_unity_concept_names_are_aliases_of_its_budget():
     assert (CONCEPT_TOKENS, CONCEPT_HEALTHY_MAX_TOKENS) == (UNITY_CONCEPT.tokens, UNITY_CONCEPT.healthy_max)
     assert concept_tokens(configured=4096) == UNITY_CONCEPT.cap(configured=4096) == 4096
     assert str(concept_truncated(12_000, 7)) == str(UNITY_CONCEPT.truncated(12_000, 7))
+
+
+# ── a concept cut off by the loaded context, not the cap ───────────────────────
+
+@pytest.mark.parametrize("budget", [UNITY_CONCEPT, GTA5_CONCEPT, MICRO_CONCEPT],
+                         ids=lambda b: b.purpose)
+def test_a_concept_cut_off_by_the_loaded_context_names_the_context(budget):
+    # chars=0: the context filled inside the reasoning, before any brief.
+    wall = ContextWall(prompt=900, completion=budget.tokens // 2)
+    message = str(budget.truncated(budget.tokens, 0, wall=wall))
+    assert message.startswith(
+        f"{budget.purpose} reply cut off by the model's {wall.total:,}-token loaded "
+        f"context at {wall.completion:,} tokens, below its {budget.tokens:,}-token cap")
+    assert f"context length of at least {900 + budget.tokens:,}" in message
+    # The cap never fired: no runaway, no config remedy, no --no-think.
+    assert "runaway" not in message
+    assert "Raise lm_studio.max_tokens" not in message
+    assert "--no-think" not in message
+
+
+def test_the_unity_concept_alias_passes_the_wall_through():
+    wall = ContextWall(prompt=2_348, completion=6_000)
+    assert (str(concept_truncated(12_000, 0, wall=wall))
+            == str(UNITY_CONCEPT.truncated(12_000, 0, wall=wall)))
+
+
+class _UsageConceptServer(_ConceptServer):
+    """`_ConceptServer` whose concept also reports usage, as `LMStudioClient.chat` records it.
+
+    The real client records usage before it raises on an empty answer, so a
+    concept that raises still carries it.
+    """
+
+    def __init__(self, client, concept, usage, fill: str = ""):
+        super().__init__(client, concept, fill)
+        self.usage = usage
+
+    def __call__(self, *, thinking=True, **kw) -> str:
+        prompt, completion = self.usage if thinking else (None, None)
+        self.client.last_prompt_tokens = prompt
+        self.client.last_completion_tokens = completion
+        return super().__call__(thinking=thinking, **kw)
+
+
+def test_a_gta5_concept_cut_off_by_the_loaded_context_inside_its_reasoning(gta_pipeline_config):
+    pipeline = _gta5(gta_pipeline_config)
+    spent = ValueError(_SPENT)
+    server = _UsageConceptServer(pipeline.llm, (spent, "length"), (948, 3_148))
+    pipeline.llm.chat = MagicMock(side_effect=server)
+
+    with pytest.raises(ReplyTruncatedError) as excinfo:
+        pipeline.run(_GTA5_PROMPT)
+
+    assert excinfo.value.__cause__ is spent
+    assert excinfo.value.wall == ContextWall(prompt=948, completion=3_148)
+    message = str(excinfo.value)
+    assert "by the model's 4,096-token loaded context at 3,148 tokens" in message
+    assert "after 0 chars" in message and "runaway" not in message
+    assert server.fill_users == []
+
+
+def test_a_micro_concept_cut_off_by_the_loaded_context_never_reaches_step_3(tmp_path):
+    micro = _micro()
+    server = _UsageConceptServer(micro.llm, ("A race announcer who", "length"), (602, 1_446))
+    micro.llm.chat = MagicMock(side_effect=server)
+
+    with pytest.raises(ReplyTruncatedError) as excinfo:
+        _run_micro(micro, tmp_path)
+
+    message = str(excinfo.value)
+    assert "by the model's 2,048-token loaded context at 1,446 tokens" in message
+    assert f"context length of at least {602 + MICRO_CONCEPT.tokens:,}" in message
+    assert server.fill_users == []
