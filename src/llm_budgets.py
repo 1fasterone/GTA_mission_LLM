@@ -38,10 +38,12 @@ hypothetical: a GTA5 fill and an NPC-dialog micro fill cut off in July 2026
 both validate as schemas with whole sections missing.
 
 Not every cut-off is the cap's doing. When prompt plus completion fills the
-model's loaded context first, the server reports `finish_reason == "length"`
+model's loaded context first, LM Studio reports `finish_reason == "length"`
 too, with fewer completion tokens than the cap. `context_wall` tells the two
 apart from the reply's own usage, and the error then names the loaded context
 and the size to load instead of blaming the cap or calling it a runaway.
+Only LM Studio's cut-offs were measured to mean that, so another backend's
+reply keeps the cap wording (see `CONTEXT_WALL_BACKENDS`).
 
 The Step 2 concept is the one call per pipeline that reasons, so a reasoning
 loop there also ran to the context wall. The Unity, GTA5 and micro concepts
@@ -161,18 +163,31 @@ def usage_count(value: Any) -> Optional[int]:
 # equal to its cap (8,192 alone, 144 times). 35 replies instead stopped at one
 # of four recurring prompt-plus-completion totals, each with a different
 # completion count: 11,008 (x7), 13,056 (x14), 17,152 (x6) and 32,768 (x8).
-# Those totals are the context the model was loaded with that day. The six 17,152 cuts of 2026-11-26
-# were Unity fills of 7,753-7,957 tokens, healthy sizes, reported as "cut off
-# at its cap" until this check.
-def context_wall_of(prompt_tokens: Any, completion_tokens: Any,
-                    max_tokens: Any) -> Optional[ContextWall]:
-    """The context wall a cut-off reply hit, or None when its cap cut it.
+# Those totals are the context the model was loaded with that day. The six
+# 17,152 cuts of 2026-11-26 were Unity fills of 7,753-7,957 tokens, healthy
+# sizes, reported as "cut off at its cap" until this check.
+#
+# That evidence is LM Studio's alone, so only an LM Studio reply is read this
+# way. On OpenRouter a provider's own output limit (`max_completion_tokens`
+# in its model metadata) can stop a reply below the max_tokens sent, and
+# Ollama's behavior at its context (num_ctx) is unmeasured here. For those
+# backends a reply below its cap proves nothing about the context, so it
+# keeps the cap wording.
+CONTEXT_WALL_BACKENDS = frozenset({"lm_studio"})
 
-    The reply stopped at the loaded context when it wrote fewer tokens than
-    its cap. Nothing about the context size is guessed: a missing or
-    non-integer count (a backend that reports no usage) returns None, and the
-    caller keeps the cap wording.
+
+def context_wall_of(prompt_tokens: Any, completion_tokens: Any, max_tokens: Any,
+                    *, backend: Any) -> Optional[ContextWall]:
+    """The context wall a cut-off reply hit, or None when that is not proven.
+
+    On a backend in `CONTEXT_WALL_BACKENDS`, the reply stopped at the loaded
+    context when it wrote fewer tokens than its cap. Nothing about the context
+    size is guessed: another backend, or a missing or non-integer count (a
+    backend that reports no usage), returns None, and the caller keeps the cap
+    wording.
     """
+    if backend not in CONTEXT_WALL_BACKENDS:
+        return None
     prompt = _positive_int(prompt_tokens)
     completion = usage_count(completion_tokens)
     cap = _positive_int(max_tokens)
@@ -187,7 +202,8 @@ def context_wall(llm: Any, max_tokens: int) -> Optional[ContextWall]:
         return None
     return context_wall_of(getattr(llm, "last_prompt_tokens", None),
                            getattr(llm, "last_completion_tokens", None),
-                           max_tokens)
+                           max_tokens,
+                           backend=getattr(llm, "backend", None))
 
 
 def context_wall_remedy(wall: ContextWall, max_tokens: int) -> str:
@@ -199,7 +215,7 @@ def context_wall_remedy(wall: ContextWall, max_tokens: int) -> str:
         f"context the model was loaded with. Load the model with a context "
         f"length of at least {need:,} (this prompt plus the cap): LM Studio's "
         f"Context Length setting, or `lms load <model> --context-length "
-        f"{need}`; on Ollama, num_ctx. Changing max_tokens does not help."
+        f"{need}`. Changing max_tokens does not help."
     )
 
 

@@ -397,24 +397,31 @@ _WALL_2026_11_26 = [(9280, 7872), (9357, 7795), (9195, 7957),
 
 @pytest.mark.parametrize("prompt,completion", _WALL_2026_11_26)
 def test_the_2026_11_26_cut_offs_were_the_loaded_context(prompt, completion):
-    wall = context_wall_of(prompt, completion, 15_000)
+    wall = context_wall_of(prompt, completion, 15_000, backend="lm_studio")
     assert wall == ContextWall(prompt=prompt, completion=completion)
     assert wall.total == 17_152
 
 
-@pytest.mark.parametrize("prompt,completion,max_tokens", [
-    (4195, 8192, 8192),          # completion reached the cap: the cap cut it
-    (9280, 15_000, 15_000),
-    (None, 7872, 15_000),        # a backend that reports no usage
-    (9280, None, 15_000),
-    (MagicMock(), MagicMock(), 15_000),   # a test double's attributes
-    (True, 7872, 15_000),
-    (0, 7872, 15_000),           # no prompt: not a usage count
-    (9280, 7872, None),          # the cap the call sent is unknown
-    (9280, 7872, 0),
+@pytest.mark.parametrize("prompt,completion,max_tokens,backend", [
+    (4195, 8192, 8192, "lm_studio"),     # completion reached the cap: the cap cut it
+    (9280, 15_000, 15_000, "lm_studio"),
+    (None, 7872, 15_000, "lm_studio"),   # a backend that reports no usage
+    (9280, None, 15_000, "lm_studio"),
+    (MagicMock(), MagicMock(), 15_000, "lm_studio"),   # a test double's attributes
+    (True, 7872, 15_000, "lm_studio"),
+    (0, 7872, 15_000, "lm_studio"),      # no prompt: not a usage count
+    (9280, 7872, None, "lm_studio"),     # the cap the call sent is unknown
+    (9280, 7872, 0, "lm_studio"),
+    # Below the cap, but on a backend where that proves nothing about the
+    # context: an OpenRouter provider's own max_completion_tokens can stop a
+    # reply there, and Ollama's context behavior is unmeasured.
+    (9280, 7872, 15_000, "openrouter"),
+    (9280, 7872, 15_000, "ollama"),
+    (9280, 7872, 15_000, None),          # a client that names no backend
 ])
-def test_without_proof_of_a_context_wall_the_cap_wording_stays(prompt, completion, max_tokens):
-    assert context_wall_of(prompt, completion, max_tokens) is None
+def test_without_proof_of_a_context_wall_the_cap_wording_stays(
+        prompt, completion, max_tokens, backend):
+    assert context_wall_of(prompt, completion, max_tokens, backend=backend) is None
 
 
 @pytest.mark.parametrize("budget", [GTA5_FILL, MICRO_FILL, UNITY_FILL], ids=lambda b: b.purpose)
@@ -509,4 +516,24 @@ def test_a_fill_cut_off_at_its_cap_keeps_the_runaway_remedy_with_usage(
 
     (warning,) = [w for w in warned if "cut off at its" in w]
     assert "3,600-token cap" in warning and "likely a runaway" in warning
+    assert "loaded context" not in warning
+
+
+def test_an_openrouter_fill_below_its_cap_keeps_the_cap_wording(
+        gta_pipeline_config, gta_concept_text, gta_schema_json):
+    # The same usage that proves a context wall on LM Studio proves nothing on
+    # OpenRouter, where a provider's own output limit can stop the reply.
+    pipeline = _gta5(gta_pipeline_config)
+    pipeline.llm.backend = "openrouter"
+    server = _UsageFillServer(pipeline.llm, GTA5_SCHEMA_FILL_SYSTEM, gta_concept_text,
+                              [(2_900, 1_100), (2_900, 600)],
+                              (gta_schema_json[: len(gta_schema_json) // 2], "length"),
+                              (gta_schema_json, "stop"))
+    parsed, warned = _wire(pipeline, server)
+
+    pipeline.run("A heist at the docks")
+
+    assert parsed == [gta_schema_json]          # still refused, never parsed
+    (warning,) = [w for w in warned if w.startswith("schema fill attempt 1:")]
+    assert "cut off at its 3,600-token cap" in warning
     assert "loaded context" not in warning

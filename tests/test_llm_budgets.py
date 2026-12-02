@@ -290,6 +290,7 @@ class _WallLLM(RecordingLLM):
 
     def __init__(self, reply: str, prompt: int):
         super().__init__(reply, finish_reason="length")
+        self.backend = "lm_studio"
         self.prompt = prompt
         self.last_prompt_tokens: int | None = None
         self.last_completion_tokens: int | None = None

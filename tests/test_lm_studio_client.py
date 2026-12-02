@@ -1024,3 +1024,21 @@ class TestReplyUsage:
         (record,) = [r for r in caplog.records if "cut off generation" in r.getMessage()]
         assert "at max_tokens=15000" in record.getMessage()
         assert "loaded context" not in record.getMessage()
+
+    def test_an_openrouter_reply_below_its_cap_is_not_called_a_context_wall(self, caplog):
+        # A provider's own max_completion_tokens can stop an OpenRouter reply
+        # below the max_tokens sent, so usage below the cap proves nothing
+        # about the context there.
+        import logging
+
+        client = LMStudioClient(base_url="https://openrouter.ai/api/v1", model="test-model",
+                                max_tokens=4096, api_key="test-key", backend="openrouter")
+        with caplog.at_level(logging.WARNING, logger="src.lm_studio_client"):
+            self._reply(client, self._WALL, max_tokens=15_000)
+        assert (client.last_prompt_tokens, client.last_completion_tokens) == (9280, 7872)
+        (record,) = [r for r in caplog.records if "cut off generation" in r.getMessage()]
+        assert "at max_tokens=15000" in record.getMessage()
+        assert "loaded context" not in record.getMessage()
+        with pytest.raises(ValueError, match="CONFIRMED") as excinfo:
+            client.extract_json('{"a": tru')
+        assert "loaded context" not in str(excinfo.value)

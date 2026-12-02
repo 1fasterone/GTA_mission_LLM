@@ -231,8 +231,8 @@ class LMStudioClient:
         # here is safe the same way _REASONING_IGNORED's module state is.
         self.last_finish_reason: str | None = None
         # The same reply's own usage counts, and the max_tokens it was sent
-        # with. A "length" reply that wrote fewer tokens than its cap was
-        # stopped by the model's loaded context, not by the cap
+        # with. On LM Studio, a "length" reply that wrote fewer tokens than its
+        # cap was stopped by the model's loaded context, not by the cap
         # (src/llm_budgets.py context_wall). None when the backend reports no
         # usage: nothing about the context size is guessed.
         self.last_prompt_tokens: int | None = None
@@ -576,7 +576,8 @@ class LMStudioClient:
         if self.last_finish_reason == "length":
             wall = context_wall_of(self.last_prompt_tokens,
                                    self.last_completion_tokens,
-                                   self.last_max_tokens)
+                                   self.last_max_tokens,
+                                   backend=self.backend)
             if wall is not None:
                 log.warning(
                     "%s cut off generation for model '%s' at its %d-token "
@@ -704,7 +705,8 @@ class LMStudioClient:
             except json.JSONDecodeError:
                 wall = (context_wall_of(self.last_prompt_tokens,
                                         self.last_completion_tokens,
-                                        self.last_max_tokens)
+                                        self.last_max_tokens,
+                                        backend=self.backend)
                         if self.last_finish_reason == "length" else None)
                 if wall is not None:
                     # Server-confirmed too, but the reply wrote fewer tokens
