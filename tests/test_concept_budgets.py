@@ -29,13 +29,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.llm_budgets import (
+    CONCEPT_HEALTHY_MAX_TOKENS,
+    CONCEPT_TOKENS,
     GTA5_CONCEPT,
     GTA5_FILL,
     MICRO_CONCEPT,
     MICRO_FILL,
+    UNITY_CONCEPT,
     UNITY_FILL,
     ConceptBudget,
     ReplyTruncatedError,
+    concept_tokens,
+    concept_truncated,
 )
 from src.micro.npc_dialog import NpcDialogSchema
 from src.micro_pipeline import MicroPipeline
@@ -399,7 +404,8 @@ def test_the_smallest_applicable_concept_cap_wins(configured, expected):
     assert GTA5_CONCEPT.cap(configured=configured) == expected
 
 
-@pytest.mark.parametrize("budget", [GTA5_CONCEPT, MICRO_CONCEPT], ids=lambda b: b.purpose)
+@pytest.mark.parametrize("budget", [GTA5_CONCEPT, MICRO_CONCEPT, UNITY_CONCEPT],
+                         ids=lambda b: b.purpose)
 def test_the_concept_remedy_depends_on_where_the_cap_came_from(budget: ConceptBudget):
     runaway = budget.truncated(budget.tokens, 0)
     assert isinstance(runaway, ValueError)
@@ -435,7 +441,8 @@ def test_a_concept_capped_by_the_ollama_block_names_that_block_in_its_remedy(tmp
     assert "raise ollama.max_tokens or openrouter.max_tokens instead" in message
 
 
-@pytest.mark.parametrize("budget", [GTA5_CONCEPT, MICRO_CONCEPT, GTA5_FILL, MICRO_FILL, UNITY_FILL],
+@pytest.mark.parametrize("budget", [UNITY_CONCEPT, GTA5_CONCEPT, MICRO_CONCEPT,
+                                    UNITY_FILL, GTA5_FILL, MICRO_FILL],
                          ids=lambda b: b.purpose)
 def test_every_config_cap_remedy_names_the_backend_override(budget):
     message = str(budget.truncated(budget.tokens // 4, 0))
@@ -443,3 +450,17 @@ def test_every_config_cap_remedy_names_the_backend_override(budget):
     assert "ollama.max_tokens" in message and "openrouter.max_tokens" in message
     # The runaway remedy says not to raise anything, so it names no key.
     assert "max_tokens" not in str(budget.truncated(budget.tokens, 0))
+
+
+def test_only_the_unity_concept_offers_to_skip_reasoning():
+    # The Unity pipeline has --no-think; the GTA5 and micro concepts always reason.
+    assert "--no-think" in str(UNITY_CONCEPT.truncated(UNITY_CONCEPT.tokens, 0))
+    for budget in (GTA5_CONCEPT, MICRO_CONCEPT):
+        runaway = str(budget.truncated(budget.tokens, 0))
+        assert "--no-think" not in runaway and "Re-run. A different model" in runaway
+
+
+def test_the_unity_concept_names_are_aliases_of_its_budget():
+    assert (CONCEPT_TOKENS, CONCEPT_HEALTHY_MAX_TOKENS) == (UNITY_CONCEPT.tokens, UNITY_CONCEPT.healthy_max)
+    assert concept_tokens(configured=4096) == UNITY_CONCEPT.cap(configured=4096) == 4096
+    assert str(concept_truncated(12_000, 7)) == str(UNITY_CONCEPT.truncated(12_000, 7))

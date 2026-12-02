@@ -212,15 +212,12 @@ def test_micro_code_treats_a_truncated_reply_as_a_failed_attempt():
 
 # ── audit: no LLM call in src/ silently inherits the schema-fill budget ───────
 
-# Calls that still use the client-wide budget. Only the Unity Step 2 concept is
-# left. Every Step 3 schema fill passes its FillBudget cap, and the GTA5 and
-# micro Step 2 concepts pass their ConceptBudget caps. Keyed by (file, enclosing
-# function) -> count, so a new uncapped call inside this function still fails
-# the audit. When the Unity concept is capped this dict is empty, and
-# test_the_audit_flags_an_uncapped_call keeps the audit from passing vacuously.
-_UNCAPPED_ALLOWED = {
-    ("src/unity_pipeline.py", "_run_impl"): 1,   # Unity Step 2 concept
-}
+# Calls that still use the client-wide budget: none. Every Step 3 schema fill
+# passes its FillBudget cap and every Step 2 concept (Unity, GTA5, micro) its
+# ConceptBudget cap. Keyed by (file, enclosing function) -> count, so an
+# uncapped call added anywhere in src/ fails the audit, and
+# test_the_audit_flags_an_uncapped_call keeps it from passing vacuously.
+_UNCAPPED_ALLOWED: dict[tuple[str, str], int] = {}
 
 
 class _ChatCallFinder(ast.NodeVisitor):

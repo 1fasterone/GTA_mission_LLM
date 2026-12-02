@@ -34,8 +34,8 @@ hypothetical: a GTA5 fill and an NPC-dialog micro fill cut off in July 2026
 both validate as schemas with whole sections missing.
 
 The Step 2 concept is the one call per pipeline that reasons, so a reasoning
-loop there also ran to the context wall. The GTA5 and micro concepts each have
-a `ConceptBudget`, and a concept cut off at its cap raises
+loop there also ran to the context wall. The Unity, GTA5 and micro concepts
+each have a `ConceptBudget`, and a concept cut off at its cap raises
 `ReplyTruncatedError` too: a brief that stops mid-sentence, or one left empty
 because the cap landed inside the reasoning, is never filled as if it were
 whole.
@@ -86,6 +86,7 @@ MICRO_CODE_TOKENS = 6000
 
 # `extract_dialog_lines(count=0)` asks for the system prompt's default 3-6 lines.
 DIALOG_DEFAULT_LINES = 6
+
 
 class ReplyTruncatedError(ValueError):
     """The server cut a reply off at its cap (`finish_reason == "length"`).
@@ -209,7 +210,13 @@ class ConceptBudget(_CallBudget):
     reasoning included. `tokens` is about 1.5x that and at least 2x the median.
     The fills get 3x, but qwen3.5-9b generates about 22 tok/s, so 3x of a
     concept would let a runaway run for a quarter of an hour.
+
+    `skip_reasoning`, when set, names how to run this concept without
+    reasoning (the Unity pipeline's `--no-think`). The runaway remedy offers
+    it. The GTA5 and micro concepts always reason, so theirs is empty.
     """
+
+    skip_reasoning: str = ""
 
     def truncated(self, max_tokens: int, chars: int) -> ReplyTruncatedError:
         """The error for this concept's reply cut off at `max_tokens`.
@@ -232,11 +239,12 @@ class ConceptBudget(_CallBudget):
                 f"concept never uses more than that."
             )
         else:
+            rerun = f"Re-run, or {self.skip_reasoning}." if self.skip_reasoning else "Re-run."
             remedy = (
                 f"Healthy concepts measure at most {self.healthy_max:,} tokens, "
                 f"reasoning included, so this is likely a runaway (usually "
                 f"reasoning that loops). Raising the cap only lengthens the "
-                f"loop. Re-run. A different model that reasons longer needs "
+                f"loop. {rerun} A different model that reasons longer needs "
                 f"this budget re-measured in src/llm_budgets.py."
             )
         return ReplyTruncatedError(self.purpose, max_tokens, chars, remedy)
@@ -271,9 +279,20 @@ GTA5_FILL = FillBudget("GTA5 Step 3 mission fill", tokens=3_600, healthy_max=1_2
 # 8,192 tokens reasoning.
 MICRO_FILL = FillBudget("micro Step 3 fill", tokens=4_500, healthy_max=1_481)
 
-# The GTA5 and micro Step 2 concepts. Until these caps both passed no
-# `max_tokens`, so they inherited lm_studio.max_tokens (88,000 in the E2E
-# config) and a reasoning loop stopped only at the context wall. Measured in
+# The three Step 2 concepts. Until these caps each passed no `max_tokens`, so
+# it inherited lm_studio.max_tokens (88,000 in the E2E config) and a reasoning
+# loop stopped only at the context wall.
+#
+# Unity concept (src/unity_pipeline.py): every Unity concept reply in the LM
+# Studio server logs of 2026-10-04 .. 2026-11-19 (qwen3.5-9b, n=64, all
+# finish_reason=stop): median 3,300 / max 8,302 completion tokens, reasoning
+# included (reasoning is most of each reply). The largest prompt was 2,348
+# tokens. 12,000 is 1.45x that max and 3.6x the median; at about 25 tok/s a
+# runaway ends after roughly 8 minutes instead of running to the wall. Over
+# every log, by the rule below, qwen3.5-9b's max is 9,238 (n=316): 1.30x.
+UNITY_CONCEPT = ConceptBudget("Step 2 concept", tokens=12_000, healthy_max=8_302,
+                              skip_reasoning="pass --no-think to skip Step 2 reasoning")
+# The GTA5 and micro concepts. Measured in
 # every LM Studio server log from 2025-07 to 2026-11-25 by one rule. A reply
 # counts as a concept when it spent more than 1 reasoning token
 # (`reasoning_effort=none` reports exactly 1) and answered in prose, not JSON
@@ -318,6 +337,26 @@ def schema_fill_tokens(*, visual_compile: bool, configured: Any = None) -> int:
 def schema_fill_truncated(max_tokens: int, chars: int) -> ReplyTruncatedError:
     """The error for a Unity Step 3 fill reply cut off at `max_tokens`."""
     return UNITY_FILL.truncated(max_tokens, chars)
+
+
+# Names the Unity concept and its tests import.
+CONCEPT_TOKENS = UNITY_CONCEPT.tokens
+CONCEPT_HEALTHY_MAX_TOKENS = UNITY_CONCEPT.healthy_max
+
+
+def concept_tokens(*, configured: Any = None) -> int:
+    """The Unity Step 2 concept's `max_tokens` (see `_CallBudget.cap`)."""
+    return UNITY_CONCEPT.cap(configured=configured)
+
+
+def concept_truncated(max_tokens: int, chars: int) -> ReplyTruncatedError:
+    """The error for a Unity Step 2 concept reply cut off at `max_tokens`.
+
+    A cut-off concept is never handed to Step 3: a brief that stops
+    mid-sentence, or one that is empty because the cap landed inside the
+    reasoning, would be filled as if it were whole (see `ConceptBudget`).
+    """
+    return UNITY_CONCEPT.truncated(max_tokens, chars)
 
 
 def reply_truncated(llm: Any) -> bool:
