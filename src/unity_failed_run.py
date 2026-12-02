@@ -156,11 +156,13 @@ _CATEGORY_RULES: tuple[tuple[str, str, str], ...] = (
      "A Step 4-7 code path called the Pipeline LLM. Move that content into "
      "Step 3.5 and persist it into the schema (docs/LLM_FREEZE_BOUNDARY.md)."),
     ("ReplyTruncatedError", "reply_truncated",
-     "A Pipeline LLM reply was cut off at its token cap and refused unparsed "
-     "(src/llm_budgets.py). The message names the call and the cap: a cap "
-     "below the measured budget came from lm_studio.max_tokens (raise it); "
-     "a cap at the budget means a runaway (re-run; raising it only lengthens "
-     "the loop)."),
+     "A Pipeline LLM reply was cut off and refused unparsed "
+     "(src/llm_budgets.py). The message names the call and what stopped it: "
+     "a cap below the measured budget came from lm_studio.max_tokens (raise "
+     "it); a cap at the budget means a runaway (re-run; raising it only "
+     "lengthens the loop); 'loaded context' means the model's context filled "
+     "before the cap (load the model with the context length the message "
+     "names)."),
     ("CSharpSyntaxError", "csharp_syntax_gate",
      "Generated C# failed the syntax gate. Fix the generator or template at "
      "the root, then replay the saved schema with unity-validate."),
@@ -229,10 +231,12 @@ _CATEGORY_RULES: tuple[tuple[str, str, str], ...] = (
 
 _SCHEMA_FILL_REMEDY = (
     "Every Step 3 fill attempt was rejected. Read fill_attempts. A "
-    "ReplyTruncatedError attempt was cut off at its token cap. That is usually "
-    "a runaway (look for a repeating list in raw_response), and raising the "
-    "cap only makes the loop longer. An empty response points at the loaded "
-    "model. A field error points at the schema prompt."
+    "ReplyTruncatedError attempt cut off at its token cap is usually a "
+    "runaway (look for a repeating list in raw_response), and raising the "
+    "cap only makes the loop longer. One cut off by the model's loaded "
+    "context never reached its cap: load the model with the context length "
+    "its error names. An empty response points at the loaded model. A field "
+    "error points at the schema prompt."
 )
 _UNCLASSIFIED_REMEDY = (
     "No deterministic rule matches this exception chain. Read the traceback, "
