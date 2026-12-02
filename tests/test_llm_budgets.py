@@ -212,14 +212,12 @@ def test_micro_code_treats_a_truncated_reply_as_a_failed_attempt():
 
 # ── audit: no LLM call in src/ silently inherits the schema-fill budget ───────
 
-# Calls that legitimately use the client-wide budget: Step 2 concept and Step 3
-# schema fill for each pipeline. Keyed by (file, enclosing function) -> count, so
-# a new uncapped call inside one of these functions still fails the audit.
-_UNCAPPED_ALLOWED = {
-    ("src/unity_pipeline.py", "_run_impl"): 1,   # Step 2 concept (schema fill passes max_tokens)
-    ("src/pipeline.py", "_run_impl"): 2,         # GTA5 concept + schema fill
-    ("src/micro_pipeline.py", "run"): 2,         # standalone micro concept + schema fill
-}
+# Calls that still use the client-wide budget: none. Every Step 3 schema fill
+# passes its FillBudget cap and every Step 2 concept (Unity, GTA5, micro) its
+# ConceptBudget cap. Keyed by (file, enclosing function) -> count, so an
+# uncapped call added anywhere in src/ fails the audit, and
+# test_the_audit_flags_an_uncapped_call keeps it from passing vacuously.
+_UNCAPPED_ALLOWED: dict[tuple[str, str], int] = {}
 
 
 class _ChatCallFinder(ast.NodeVisitor):
@@ -267,3 +265,18 @@ def test_no_llm_call_inherits_the_schema_fill_budget_unless_allowlisted():
 def test_the_audit_sees_the_known_uncapped_calls():
     # Guards the audit itself: if it stopped finding calls, the test above would pass vacuously.
     assert _uncapped_chat_calls() == _UNCAPPED_ALLOWED
+
+
+def test_the_audit_flags_an_uncapped_call():
+    # Guards the audit when _UNCAPPED_ALLOWED is small or empty: the finder must
+    # still see an uncapped .chat() by its enclosing function, and must not
+    # count a capped one.
+    source = (
+        "def concept(llm):\n"
+        "    return llm.chat(system='s', user='u', thinking=True)\n"
+        "def fill(llm, cap):\n"
+        "    return llm.chat(system='s', user='u', max_tokens=cap)\n"
+    )
+    finder = _ChatCallFinder("src/example.py")
+    finder.visit(ast.parse(source))
+    assert finder.found == {("src/example.py", "concept"): 1}

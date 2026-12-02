@@ -17,13 +17,16 @@ from rich.console import Console
 from rich.panel   import Panel
 
 from .backends           import make_chat_client, make_rag_client
-from .llm_budgets        import (ReplyTruncatedError, reply_truncated,
+from .llm_budgets        import (ReplyTruncatedError, concept_tokens,
+                                 concept_truncated, reply_truncated,
                                  schema_fill_tokens, schema_fill_truncated)
 from .micro_pipeline     import to_pascal
 from .unity_schema       import (NORMALIZATION_META_KEY, UnityPackage,
                                  UnitySchema, UnityScript, is_embodied,
                                  normalization_issues)
-from .unity_schema_clamp import clamp_capped_lists, render_cap_reminder
+from .unity_schema_clamp import (clamp_capped_lists, clamp_scene_names,
+                                 render_cap_reminder, scene_cap_warnings)
+from .unity_entity_names import disambiguate_entity_names, entity_name_warnings
 from .unity_schema_jsonschema import response_format_schema
 from .capability_resolver import resolve_capabilities, resolve_microgens
 from .unity_asset_catalog import asset_vocabulary
@@ -408,7 +411,11 @@ def _programmatic_fix(schema: UnitySchema, compose: bool = False) -> UnitySchema
         if clean and clean not in seen:
             seen.add(clean)
             scenes.append(clean)
-    schema.scenes = scenes[:8] or ["Main"]
+    schema.scenes = scenes or ["Main"]
+    # SCENE_CAP, the same number scene_specs enforces. A drop is recorded in
+    # meta["schema_clamp"]["scenes"] with what each dropped scene hosted, and
+    # warned by the caller (scene_cap_warnings), never truncated silently.
+    clamp_scene_names(schema)
 
     # "Main" must be first — Unity treats the first build-settings scene as entry point
     if "Main" not in schema.scenes:
@@ -585,6 +592,12 @@ def _check_consistency(schema: UnitySchema, *,
     Returns (fixed_schema, list_of_fix_messages).
     """
     fixes: list[str] = []
+
+    # One name, one entity group — first, because every pass below and the
+    # scene graph key entities by name. A collision is collapsed (identical
+    # copies), renamed by scene (one listing per copy) or abstained on by name
+    # in meta["entity_names"] (src/unity_entity_names.py).
+    fixes.extend(disambiguate_entity_names(schema))
 
     # Helper re-derived each call so injections made above are visible below.
     def _stypes() -> set[str]:
@@ -1954,13 +1967,32 @@ class UnityPipeline:
                         + "\nEND VISUAL ASSET CONTEXT\n"
                     )
                     self._ok("Image-derived context.txt injected into Step 2")
-                concept = self.llm.chat(
-                    system      = UNITY_CONCEPT_SYSTEM,
-                    user        = concept_user,
-                    temperature = self.concept_temp,
-                    thinking    = not no_think,
-                    images      = concept_images,
+                # A measured ceiling (src/llm_budgets.py). Without one the
+                # concept inherited lm_studio.max_tokens, and a reasoning loop
+                # stopped only at the context wall. A reply cut off at the cap
+                # is refused, never handed to Step 3 as a whole brief. A cap
+                # that lands inside the reasoning makes chat() raise on the
+                # empty answer, and that is refused the same way, with the
+                # remedy for where the cap came from.
+                concept_max_tokens = concept_tokens(
+                    configured=getattr(self.llm, "max_tokens", None),
                 )
+                try:
+                    concept = self.llm.chat(
+                        system      = UNITY_CONCEPT_SYSTEM,
+                        user        = concept_user,
+                        temperature = self.concept_temp,
+                        thinking    = not no_think,
+                        images      = concept_images,
+                        max_tokens  = concept_max_tokens,
+                    )
+                except ValueError as exc:
+                    if reply_truncated(self.llm):
+                        raise concept_truncated(concept_max_tokens, 0) from exc
+                    raise
+                if reply_truncated(self.llm):
+                    raise concept_truncated(concept_max_tokens,
+                                            len(concept or ""))
                 diagnostics.concept = concept
                 diagnostics.concept_source = "llm"
                 self._ok(f"{len(concept)} chars of project concept generated")
@@ -2244,10 +2276,14 @@ class UnityPipeline:
         self._step(5, "Programmatic fixer + consistency check")
         schema = _programmatic_fix(schema, compose=compose)
         self._ok("Programmatic fixes applied (naming, scenes, script names)")
+        for msg in scene_cap_warnings(schema):
+            self._warn(msg)
 
         schema, fix_msgs = _check_consistency(schema, reconcile_scenes=False)
         for msg in fix_msgs:
             self._fix(msg)
+        for msg in entity_name_warnings(schema):
+            self._warn(msg)
         if not fix_msgs:
             self._ok("Schema is consistent — no fixes needed")
 

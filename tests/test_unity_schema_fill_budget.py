@@ -63,7 +63,7 @@ _MEASURED_HEALTHY_FILLS = (8026, 7993, 8918, 7766, 6816, 7415, 10067,
                            11418)
 _MEASURED_MAX_PROMPT_TOKENS = 9948    # largest prompt_tokens among those fills
 # The largest healthy Unity fill (finish_reason=stop, reasoning off) in every
-# LM Studio log since 2025-07 (n=333): the same run 04 fill.
+# LM Studio log from 2025-07 to 2026-11-29 (n=350): the same run 04 fill.
 _ALL_TIME_HEALTHY_MAX = 11418
 _LOADED_CONTEXT = 47360               # `lms ps`, qwen3.5-9b on the E2E machine
 _GLOBAL_MAX_TOKENS = 88000            # config.yaml lm_studio.max_tokens there
@@ -277,15 +277,21 @@ def test_the_fill_budget_is_pinned_to_the_measured_healthy_fills():
     assert len(_MEASURED_HEALTHY_FILLS) == 16
     assert statistics.median(_MEASURED_HEALTHY_FILLS) == 7929
     assert min(_MEASURED_HEALTHY_FILLS) == 6608
-    assert max(_MEASURED_HEALTHY_FILLS) == SCHEMA_FILL_HEALTHY_MAX_TOKENS == 11418
+    assert max(_MEASURED_HEALTHY_FILLS) == 11418
+    # Those 16 are a subset of every healthy Unity fill in the logs since 2025-07
+    # (n=350), and their largest is also the all-time max, the one the budget
+    # is sized from. tests/test_schema_fill_budgets.py pins the wider sample.
+    assert max(_MEASURED_HEALTHY_FILLS) == _ALL_TIME_HEALTHY_MAX
+    assert SCHEMA_FILL_HEALTHY_MAX_TOKENS == _ALL_TIME_HEALTHY_MAX
 
-    # The user's choice ("Yes, 15,000"): a tight cap, not the ~3x rule.
+    # The user's decision of 2026-11-19 ("Yes, 15,000"): a tight cap that ends
+    # a runaway after about 10 minutes, not the ~3x rule the other fills keep.
     # Changing the budget means re-measuring: update the samples above too.
     assert SCHEMA_FILL_TOKENS == 15_000
     ratio = SCHEMA_FILL_TOKENS / SCHEMA_FILL_HEALTHY_MAX_TOKENS
     assert 1.1 <= ratio <= 1.5, ratio
     # It still cuts no healthy fill ever measured, the all-time largest included.
-    assert SCHEMA_FILL_TOKENS > max(max(_MEASURED_HEALTHY_FILLS), _ALL_TIME_HEALTHY_MAX)
+    assert SCHEMA_FILL_TOKENS > _ALL_TIME_HEALTHY_MAX
     # The cap must be reached before the context wall, or it stops nothing.
     assert SCHEMA_FILL_TOKENS + _MEASURED_MAX_PROMPT_TOKENS < _LOADED_CONTEXT
     assert SCHEMA_FILL_TOKENS < _GLOBAL_MAX_TOKENS
@@ -319,6 +325,7 @@ def test_the_truncation_remedy_depends_on_where_the_cap_came_from():
     small = schema_fill_truncated(8192, 20_000)
     assert f"Raise lm_studio.max_tokens to {SCHEMA_FILL_TOKENS:,}" in str(small)
     assert "runaway" not in str(small)
+    assert "large healthy fill" not in str(small)
 
 
 def test_extract_json_no_longer_prescribes_a_bigger_cap_for_a_confirmed_cut_off():

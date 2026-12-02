@@ -19,6 +19,8 @@ from .backends           import make_chat_client, make_rag_client
 from .resolver           import (ModelResolver, _load_lookups,
                                 pick_model_deterministic)
 from .llm_boundary       import freeze, thaw
+from .llm_budgets        import (GTA5_CONCEPT, GTA5_FILL, ReplyTruncatedError,
+                                 reply_truncated)
 from .mission_schema     import MissionSchema, MissionObject
 from .code_generator     import CodeGenerator
 from .prompts            import (
@@ -507,15 +509,31 @@ class MissionPipeline:
 
         # STEP 2 — mission concept ────────────────────────────────────────────
         self._step(2, "LLM generates mission concept")
-        concept = self.llm.chat(
-            system      = CONCEPT_SYSTEM,
-            user        = CONCEPT_USER.format(
-                user_prompt=user_prompt, theme_block=theme_block,
-                archetype_block=archetype_block,
-            ),
-            temperature = self.concept_temp,
-            thinking    = True,
-        )
+        # A measured ceiling (src/llm_budgets.py) instead of the client-wide
+        # lm_studio.max_tokens, under which a reasoning loop stopped only at
+        # the context wall. A config that asks for less keeps its own value. A
+        # reply cut off at the cap is refused, never handed to Step 3 as a
+        # whole concept. A cap that lands inside the reasoning makes chat()
+        # raise on the empty answer, and that is refused the same way, with
+        # the remedy for where the cap came from.
+        concept_max_tokens = GTA5_CONCEPT.cap(configured=getattr(self.llm, "max_tokens", None))
+        try:
+            concept = self.llm.chat(
+                system      = CONCEPT_SYSTEM,
+                user        = CONCEPT_USER.format(
+                    user_prompt=user_prompt, theme_block=theme_block,
+                    archetype_block=archetype_block,
+                ),
+                temperature = self.concept_temp,
+                thinking    = True,
+                max_tokens  = concept_max_tokens,
+            )
+        except ValueError as exc:
+            if reply_truncated(self.llm):
+                raise GTA5_CONCEPT.truncated(concept_max_tokens, 0) from exc
+            raise
+        if reply_truncated(self.llm):
+            raise GTA5_CONCEPT.truncated(concept_max_tokens, len(concept or ""))
         self._ok(f"{len(concept)} chars of story generated")
         if self.show_prompts:
             console.print(concept)
@@ -532,6 +550,10 @@ class MissionPipeline:
         from pydantic import ValidationError as _ValidationError
         schema = None
         last_err: Exception | None = None
+        # A measured ceiling for this one call (src/llm_budgets.py), instead of
+        # the client-wide lm_studio.max_tokens. A config that asks for less
+        # keeps its own value.
+        fill_max_tokens = GTA5_FILL.cap(configured=getattr(self.llm, "max_tokens", None))
         for attempt in range(2):
             user_msg = schema_user
             if attempt > 0:
@@ -547,13 +569,24 @@ class MissionPipeline:
                     user        = user_msg,
                     temperature = self.schema_temp if attempt == 0 else min(self.schema_temp, 0.1),
                     thinking    = False,
+                    max_tokens  = fill_max_tokens,
                 )
+                # A reply the server cut off at the cap is a failed attempt,
+                # never a mission. extract_json would bracket-close it (live,
+                # 2026-07-12: a cut-off fill validates with its vehicles list
+                # cut mid-entry and no objects at all).
+                if reply_truncated(self.llm):
+                    raise GTA5_FILL.truncated(fill_max_tokens, len(schema_raw or ""))
                 schema_dict = self.llm.extract_json(schema_raw)
                 schema = MissionSchema.model_validate(schema_dict)
                 break
             except (ValueError, _ValidationError) as e:
                 last_err = e
-                if attempt == 0:
+                if isinstance(e, ReplyTruncatedError):
+                    # Loud on every attempt, the last one included.
+                    self._warn(f"schema fill attempt {attempt + 1}: {e}"
+                               + (" Retrying colder." if attempt == 0 else ""))
+                elif attempt == 0:
                     self._warn(f"schema fill attempt 1 failed ({type(e).__name__}); retrying")
         if schema is None:
             raise RuntimeError(f"schema fill failed after 2 attempts: {last_err}") from last_err
