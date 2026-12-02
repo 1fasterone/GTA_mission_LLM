@@ -1,7 +1,7 @@
 # Repository drift remediation
 
 Phase table (0-9) last reviewed: 2026-11-07. Mechanics realignment, the
-slice tables and the remaining plan reviewed: 2026-12-02, on main `a180463`.
+slice tables and the remaining plan reviewed: 2026-12-02, on main `538b4d3`.
 
 This table tracks implemented roadmap mechanisms. It does not mean every broad
 roadmap exit criterion is universally proven. In particular, authority is
@@ -25,7 +25,7 @@ mutation. See `docs/PHASE3_SCHEMA_AUTHORITY.md`.
 ## Mechanics realignment status
 
 Slices S0-S8 are defined in `docs/ATOM_BACKEND_SUPPORT.md` (migration queue).
-Reviewed on main `a180463` (2026-12-02).
+Reviewed on main `538b4d3` (2026-12-02).
 
 | Slice | State | Evidence |
 | --- | --- | --- |
@@ -38,14 +38,15 @@ Reviewed on main `a180463` (2026-12-02).
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
 | S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice; 23 baseline entries still name S6; controller stays in `protected_template_owners`. Live on `a180463`: support audit Unity 73 executable / 23 descriptive, ownership audit 6 `connected_and_owned` / 1 `retired` |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice; 23 baseline entries still name S6; controller stays in `protected_template_owners`. Live on `538b4d3`: support audit Unity 73 executable / 23 descriptive, ownership audit 6 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
 
 Merged since the last review but not mechanics slices, so not in the table:
 the completion-budget series (#310 Unity Step 3 fill, #311 GTA5/micro fills,
 #314 Unity Step 2 concept and resumable `unity-batch`, #316 GTA5/micro
-concepts, #315 Unity fill cap lowered to 15,000), whose measurements live in
-the `src/llm_budgets.py` docstring and `docs/UNITY_BATCH.md`, and #312 (Step 5
+concepts, #315 Unity fill cap lowered to 15,000, #320 a cut-off at the model's loaded
+context reported apart from one at the cap), whose measurements live in the
+`src/llm_budgets.py` docstring and `docs/UNITY_BATCH.md`, and #312 (Step 5
 layout reserves instance bodies and chord-spaces rings; see
 `docs/LAYOUT_ARCHETYPES.md`).
 
