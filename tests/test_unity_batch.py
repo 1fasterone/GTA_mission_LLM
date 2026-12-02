@@ -758,6 +758,25 @@ _SPAWN_AND_HANG = (
 )
 
 
+def _running(pid: int) -> bool:
+    """A process that has not exited yet.
+
+    `pid_alive` also counts a Linux zombie (exited, not yet reaped). A killed
+    process whose parent died first is reaped by PID 1, which some containers
+    never do, so here a zombie counts as stopped.
+    """
+    if not pid_alive(pid):
+        return False
+    if sys.platform != "linux":
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
+    except OSError:
+        return False                         # gone between the two checks
+    # "pid (comm) state ...": comm may hold spaces or parens, so split at the last ")".
+    return stat[stat.rfind(b")") + 2:][:1] not in (b"Z", b"X")
+
+
 @pytest.mark.parametrize("shape", _PYTHON_SHAPES)
 def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_path, shape):
     # On Windows a venv's python.exe is a launcher that runs the interpreter as
@@ -783,7 +802,7 @@ def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_
     assert seen.get("recorded_alive") is True, seen
     interpreter, grandchild = seen["pids"]
     deadline = time.monotonic() + 15
-    while (pid_alive(interpreter) or pid_alive(grandchild)) and time.monotonic() < deadline:
+    while (_running(interpreter) or _running(grandchild)) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not pid_alive(interpreter), "kill_tree left the interpreter running"
-    assert not pid_alive(grandchild), "kill_tree left the interpreter's child running"
+    assert not _running(interpreter), "kill_tree left the interpreter running"
+    assert not _running(grandchild), "kill_tree left the interpreter's child running"
