@@ -5,7 +5,7 @@ default: a `chat()` that passes no `max_tokens` inherits it. That is no ceiling
 worth the name. 88,000 is above LM Studio's loaded context (47,360, see
 `lms ps`), so a runaway reply stops only at the context wall.
 
-Two live runaways set the caps here:
+Three live runaways set the caps here:
 
 - 2026-11-14, Step 3.5: one NPC-dialog call (12 lines, about 700 tokens when
   healthy) generated about 76,000 tokens over 53 minutes at temperature 0
@@ -15,6 +15,9 @@ Two live runaways set the caps here:
   minutes before it was killed by hand. It wrote 118 KB and 235 `scripts`
   entries. 193 of them repeated earlier entries, almost all from a cycle of 9
   `...Manager` scripts, and the reply never reached `missions`.
+- 2026-11-18, Step 3: the Unity schema fill of neon E2E wave 2 run 03 ran past
+  25,000 tokens in 23 minutes under the first cap of 30,000 and was stopped by
+  hand. The Unity fill cap is now 15,000.
 
 Every structured call takes its `max_tokens` from here, so the caps live in
 one place. A `Budget` is a fixed overhead plus a per-item allowance times the
@@ -22,7 +25,8 @@ item count the caller asks for, clamped to [floor, ceiling]. The sizes are
 roughly 3-6x the completions measured in the LM Studio server logs (none of
 the measured replies was cut off), so a healthy reply is never truncated and a
 degenerate one fails within a bounded time instead of running to the context
-wall.
+wall. The Unity Step 3 fill is an exception, by the user's choice: its cap is
+only 1.31x its largest measured healthy fill (see `UNITY_FILL`).
 
 A reply the server cut off at its cap (`finish_reason == "length"`) is never
 parsed as complete. `capped_chat` logs it loudly and returns None, and each
@@ -166,9 +170,18 @@ class FillBudget(_CallBudget):
     """One Step 3 schema fill's completion cap, sized from its healthy fills.
 
     `healthy_max` is the largest completion measured for this fill with
-    reasoning off. `tokens` is about 3x that, so a healthy fill is never cut
-    and a runaway stops below the context wall.
+    reasoning off. For the GTA5 and micro fills `tokens` is about 3x that, so
+    a healthy fill is never cut and a runaway stops below the context wall.
+    The Unity fill's is 1.31x, the user's choice, so a runaway stops sooner
+    (see `UNITY_FILL`).
+
+    `large_fill_hint`, when set, says how to tell a large healthy fill from a
+    runaway. The runaway remedy appends it. Only a cap that sits close to its
+    healthy max needs one, so only the Unity fill sets it. The GTA5 and micro
+    fills keep their 3x headroom, so theirs is empty.
     """
+
+    large_fill_hint: str = ""
 
     def truncated(self, max_tokens: int, chars: int) -> ReplyTruncatedError:
         """The error for this fill's reply cut off at `max_tokens`.
@@ -176,10 +189,12 @@ class FillBudget(_CallBudget):
         The remedy depends on where the cap came from. A cap below the
         measured budget came from the config, and the remedy is to raise the
         config to the budget, which the fill never exceeds. At the budget, the
-        reply was about three times longer than any healthy fill measured. That
-        is a runaway, or a model that ignored `reasoning_effort=none` and
-        spent the cap reasoning (both July 2026 cut-offs were that). Raising
-        the cap helps neither.
+        reply was longer than any healthy fill measured: about three times
+        longer for the GTA5 and micro fills, 1.31x for the Unity fill. That is
+        most likely a runaway, or a model that ignored `reasoning_effort=none`
+        and spent the cap reasoning (both July 2026 cut-offs were that).
+        Raising the cap helps neither. Where the cap sits close to the healthy
+        max, `large_fill_hint` names the other possible cause.
         """
         if max_tokens < self.tokens:
             remedy = (
@@ -198,6 +213,8 @@ class FillBudget(_CallBudget):
                 f"pick a model whose reasoning can be disabled. Raising the cap "
                 f"only lengthens the loop. Re-run, or tighten the brief."
             )
+            if self.large_fill_hint:
+                remedy = f"{remedy} {self.large_fill_hint}"
         return ReplyTruncatedError(self.purpose, max_tokens, chars, remedy)
 
 
@@ -261,14 +278,40 @@ class ConceptBudget(_CallBudget):
 # one after was qwopus3.5-9b-coder-exp, a model that ignores the setting. That
 # is not what a fill costs today, so those fills are excluded. All models count.
 #
-# Unity (src/unity_pipeline.py): n=330, median 3,666.5, max 10,661, largest
-# prompt 11,484. The 13 fills of 2026-11-14/17 alone gave median 7,993 and max
-# 10,067. 30,000 is 2.81x the max, and the largest prompt plus the cap (41,484)
-# fits the 47,360-token loaded context. Every one of the 39 Unity fills ever cut
-# off was a runaway. Some repeated whole entries. Others counted up names, for
-# example `HealthContextManager11`, writing 155-178 `scripts` against a cap of
-# 24.
-UNITY_FILL = FillBudget("Step 3 schema fill", tokens=30_000, healthy_max=10_661)
+# Unity (src/unity_pipeline.py), re-measured by the same rule over every log to
+# 2026-11-29: n=350, median 3,746.5, max 11,418, largest prompt 11,484. To
+# 2026-11-17 the rule gives n=330, median 3,666.5, max 10,661. The max is neon
+# E2E wave 2 run 04 (2026-11-19), a large healthy fill with every list item
+# distinct: 25 entities, 20 scripts, 8 scenes, 3 missions. The 16 fills of
+# 2026-11-14 .. 2026-11-19 (qwen3.5-9b, 4.4-7.7 min each) give min 6,608,
+# median 7,929, mean 8,139.
+#
+# 15,000 is the user's choice of 2026-11-19 ("Yes, 15,000"), 1.31x that max,
+# made to bound how long a runaway can run. It is not the ~3x the other fills
+# get. The first cap, 30,000, still let a runaway run 20-25 minutes before the
+# colder retry: on 2026-11-18 neon E2E wave 2 run 03 passed 25,000 tokens in 23
+# minutes and was stopped by hand. A cap of 12,000 was tried next, and run 04's
+# healthy 11,418 came within 5% of it. At about 25 tokens/s a runaway now ends
+# after about 10 minutes. The largest prompt plus the cap (26,484) fits the
+# 47,360-token loaded context.
+#
+# The tradeoff: a healthy fill larger than 15,000 tokens is now cut off too. It
+# fails that attempt loudly and the colder retry runs; it is never repaired
+# into a schema. None of the 350 was that large, so `large_fill_hint` tells the
+# two apart. 45 Unity fills were ever cut off. 39 were runaways. Some repeated
+# whole entries. Others counted up names, for example `HealthContextManager11`,
+# writing 155-178 `scripts` against a cap of 24. The other 6 (2026-11-26) hit
+# no cap at all: each stopped at 7,753-7,957 completion tokens, where prompt
+# plus completion reached exactly 17,152, a loaded context that day smaller
+# than the 47,360 above.
+UNITY_FILL = FillBudget(
+    "Step 3 schema fill", tokens=15_000, healthy_max=11_418,
+    large_fill_hint=(
+        "The cap is only about 1.3x the largest healthy fill: if the raw "
+        "response does not repeat, this was a large healthy fill, and a "
+        "tighter brief is the remedy."
+    ),
+)
 # GTA5 mission fill (src/pipeline.py): n=53, median 608, max 1,212, largest
 # prompt 4,876. 3,600 is 2.97x the max. The two GTA5 fills ever cut off were
 # reasoning, not mission: 7,708 of 8,192 tokens on 2026-07-12.

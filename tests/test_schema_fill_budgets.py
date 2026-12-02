@@ -55,15 +55,21 @@ _SHA256 = {
 _GLOBAL_MAX_TOKENS = 88000    # config.yaml lm_studio.max_tokens on the E2E machine
 _LOADED_CONTEXT = 47360       # `lms ps`, qwen3.5-9b on that machine
 
-# Healthy fills in every LM Studio server log from 2025-07 to 2026-11-17: each
-# "Generated prediction" paired with its "Running chat completion", classified
-# by top-level keys, counted when finish_reason=stop with at most 1 reasoning
-# token. (n, median, max, largest prompt).
+# Healthy fills in every LM Studio server log from 2025-07: each "Generated
+# prediction" paired with its "Running chat completion", classified by
+# top-level keys, counted when finish_reason=stop with at most 1 reasoning
+# token. (n, median, max, largest prompt). GTA5 and micro run to 2026-11-17.
+# Unity was re-measured to 2026-11-29 for its 15,000 cap; to 2026-11-17 the
+# same rule gives n=330, median 3,666.5, max 10,661.
 _MEASURED = {
-    "unity": (UNITY_FILL, 330, 3666.5, 10661, 11484),
+    "unity": (UNITY_FILL, 350, 3746.5, 11418, 11484),
     "gta5": (GTA5_FILL, 53, 608, 1212, 4876),
     "micro": (MICRO_FILL, 142, 373, 1481, 2402),
 }
+# Cap / healthy max. The GTA5 and micro fills follow the ~3x rule. The Unity
+# fill's 1.31x is the user's decision of 2026-11-19 ("Yes, 15,000"): a runaway
+# ends after about 10 minutes instead of 20-25. See UNITY_FILL.
+_RATIO = {"unity": (1.1, 1.5), "gta5": (2.5, 3.5), "micro": (2.5, 3.5)}
 
 
 def _prediction(path: Path) -> tuple[str, str]:
@@ -315,12 +321,15 @@ def test_a_micro_config_below_the_budget_keeps_its_own_cap(tmp_path):
 # ── the budgets are pinned to the measured fills ───────────────────────────────
 
 @pytest.mark.parametrize("fill", sorted(_MEASURED))
-def test_each_fill_budget_is_about_3x_its_healthy_max_and_fits_the_context(fill):
+def test_each_fill_budget_keeps_its_ratio_to_its_healthy_max_and_fits_the_context(fill):
     budget, n, _median, healthy_max, max_prompt = _MEASURED[fill]
     assert n >= 50, "too small a sample to size a budget from"
     assert budget.healthy_max == healthy_max
+    low, high = _RATIO[fill]
     ratio = budget.tokens / healthy_max
-    assert 2.5 <= ratio <= 3.5, (fill, ratio)
+    assert low <= ratio <= high, (fill, ratio)
+    # No healthy fill ever measured is cut off.
+    assert budget.tokens > healthy_max
     # The cap must be reached before the context wall, or it stops nothing.
     assert budget.tokens + max_prompt < _LOADED_CONTEXT
     assert budget.tokens < _GLOBAL_MAX_TOKENS
@@ -328,7 +337,7 @@ def test_each_fill_budget_is_about_3x_its_healthy_max_and_fits_the_context(fill)
 
 def test_the_budget_values_are_pinned():
     # Changing one means re-measuring: update _MEASURED above too.
-    assert (UNITY_FILL.tokens, GTA5_FILL.tokens, MICRO_FILL.tokens) == (30_000, 3_600, 4_500)
+    assert (UNITY_FILL.tokens, GTA5_FILL.tokens, MICRO_FILL.tokens) == (15_000, 3_600, 4_500)
 
 
 @pytest.mark.parametrize("configured,extra,expected", [
@@ -355,3 +364,20 @@ def test_the_truncation_remedy_depends_on_where_the_cap_came_from(budget: FillBu
     small = budget.truncated(budget.tokens // 4, 500)
     assert f"Raise lm_studio.max_tokens to {budget.tokens:,}" in str(small)
     assert "runaway" not in str(small)
+
+
+def test_only_the_unity_fill_names_a_large_healthy_fill():
+    # Its cap is 1.31x its healthy max, so a large healthy fill can reach it,
+    # and the runaway remedy says how to tell the two apart.
+    unity = str(UNITY_FILL.truncated(UNITY_FILL.tokens, 0))
+    assert "likely a runaway" in unity
+    assert unity.endswith(UNITY_FILL.large_fill_hint)
+    assert "does not repeat, this was a large healthy fill" in unity
+    # A config cap is about the config: no hint there.
+    assert "large healthy fill" not in str(UNITY_FILL.truncated(UNITY_FILL.tokens // 4, 0))
+    # The GTA5 and micro fills keep their ~3x headroom and their wording.
+    for budget in (GTA5_FILL, MICRO_FILL):
+        assert budget.large_fill_hint == ""
+        runaway = str(budget.truncated(budget.tokens, 0))
+        assert "large healthy fill" not in runaway
+        assert runaway.endswith("Re-run, or tighten the brief.")
