@@ -482,6 +482,23 @@ def _reload(args: dict) -> str:
     )
 
 
+def _cycle_weapon(args: dict) -> str:
+    # R4 (S6): CycleWeapon owns no weapon state either. It asks the Player's
+    # one firing provider (IFiringProvider.TryCycleWeapon), the same gate the
+    # controller's weapon-cycle input calls, so the loadout stays the one list
+    # of weapons and a reload in progress finishes on its own weapon. The atom
+    # selects the next entry (wrapping); a refusal changes no state and is
+    # reported by its CycleWeaponResult, never swallowed.
+    return (
+        f"var _cycle = {firing_provider.CYCLE_WEAPON_CALL};\n"
+        "if (_cycle == CycleWeaponResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.CycleWeapon] no IFiringProvider on the Player: "
+        "compose a controller with the shoot ability\");\n"
+        "else if (_cycle != CycleWeaponResult.Switched)\n"
+        "    Debug.LogWarning(\"[atom.CycleWeapon] the firing provider refused the weapon switch: \" + _cycle);"
+    )
+
+
 # ── HUD atoms ─────────────────────────────────────────────────────────────────
 
 def _show_hud(args: dict) -> str:
@@ -1174,6 +1191,7 @@ _SNIPPETS: dict[str, Any] = {
     "Look":               _look,
     "Shoot":              _shoot,
     "Reload":             _reload,
+    "CycleWeapon":        _cycle_weapon,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

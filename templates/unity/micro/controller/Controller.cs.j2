@@ -134,7 +134,8 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     [Header("Shooting")]
     [SerializeField] private ParticleSystem muzzleFlash = null;
     // Per-weapon loadout — one entry unless "cycle_weapon" is also authored.
-    // _weaponIndex (below) selects which entry TryShoot()/ReloadRoutine() use.
+    // _weaponIndex (below) selects which entry every weapon gate uses; only
+    // SwitchWeapon(), past the TryCycleWeapon() gate, changes it.
     [SerializeField] private string[] weaponNames        = new string[] { {% for w in s.weapons %}"{{ w.name }}"{{ "" if loop.last else ", " }}{% endfor %} };
     [SerializeField] private float[]  weaponDamage       = new float[] { {% for w in s.weapons %}{{ "%.1f"|format(w.damage) }}f{{ "" if loop.last else ", " }}{% endfor %} };
     [SerializeField] private float[]  weaponFireRate     = new float[] { {% for w in s.weapons %}{{ "%.2f"|format(w.fire_rate) }}f{{ "" if loop.last else ", " }}{% endfor %} };
@@ -517,6 +518,7 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     public int  CurrentAmmo  => _currentAmmo;
     public int  ReserveAmmo  => _reserveAmmo;
     public bool IsReloading  => _isReloading;
+    public int  CurrentWeaponIndex => _weaponIndex;
 {% if has_firearm_adapter %}    public int ProjectileLaunchCount => _projectileLaunchCount;
     public int PendingProjectileReleases => _pendingFirearmShots.Count;
     public bool UsesAnimatorFireRelease => _firearmAnimatorCompatible;
@@ -1114,16 +1116,14 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% endif %}
 {% if "cycle_weapon" in s.abilities %}
 {% if s.input_backend == "input_system" %}
-        if (mouse != null)
-        {
-            if (mouse.scroll.ReadValue().y > 0f) SwitchWeapon(+1);
-            if (mouse.scroll.ReadValue().y < 0f) SwitchWeapon(-1);
-        }
+        float scroll = mouse != null ? mouse.scroll.ReadValue().y : 0f;
 {% else %}
         float scroll = Input.GetAxis("Mouse ScrollWheel");
-        if (scroll > 0f) SwitchWeapon(+1);
-        if (scroll < 0f) SwitchWeapon(-1);
 {% endif %}
+        // Weapon-cycle input asks the same gate the CycleWeapon atom does
+        // (IFiringProvider).
+        if (scroll > 0f) TryCycleWeapon(forward: true);
+        if (scroll < 0f) TryCycleWeapon(forward: false);
 {% endif %}
 {% if "throw_grenade" in s.abilities %}
 {% if s.input_backend == "input_system" %}
@@ -2035,12 +2035,27 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         _reserveAmmo -= take;
         _isReloading = false;
     }
-{% endif %}
-{% if "cycle_weapon" in s.abilities %}
-    private void SwitchWeapon(int delta)
+
+    /// <summary>The one weapon-switch gate (IFiringProvider). Weapon-cycle
+    /// input and the CycleWeapon atom both call it; nothing else calls
+    /// SwitchWeapon(). A refused switch changes no state and names its reason.</summary>
+    public CycleWeaponResult TryCycleWeapon(bool forward)
     {
-        _weaponIndex = (_weaponIndex + delta + weaponNames.Length) % weaponNames.Length;
-        _currentAmmo = Mathf.Min(_currentAmmo, weaponMagazineSize[_weaponIndex]);
+        if (weaponNames.Length < 2) return CycleWeaponResult.SingleWeapon;
+        if (_isReloading) return CycleWeaponResult.Reloading;
+        SwitchWeapon(forward ? 1 : -1);
+        return CycleWeaponResult.Switched;
+    }
+
+    /// <summary>Selects the adjacent loadout entry, wrapping at either end.
+    /// The magazine is shared, so rounds above the new weapon's magazine_size
+    /// go back to reserve rather than vanish. Only TryCycleWeapon() calls it.</summary>
+    private void SwitchWeapon(int step)
+    {
+        _weaponIndex = (_weaponIndex + step + weaponNames.Length) % weaponNames.Length;
+        int kept = Mathf.Min(_currentAmmo, weaponMagazineSize[_weaponIndex]);
+        _reserveAmmo += _currentAmmo - kept;
+        _currentAmmo = kept;
         SendMessage("OnWeaponChanged", _weaponIndex, SendMessageOptions.DontRequireReceiver);
     }
 {% endif %}

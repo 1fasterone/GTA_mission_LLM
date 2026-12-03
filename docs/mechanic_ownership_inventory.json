@@ -5,7 +5,7 @@
         "src/capability_resolver.py:260",
         "src/capability_resolver.py:317",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:356"
+        "src/atom_bindings.py:357"
       ],
       "producer": "UnitySchema.atoms",
       "source": "src/unity_schema.py:1310"
@@ -22,7 +22,7 @@
       "consumers": [
         "src/unity_resolver.py:307",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:356"
+        "src/atom_bindings.py:357"
       ],
       "descriptor_source": "src/atoms/behavior_map.py:31",
       "producer": "EntitySpec.atoms and behavior map",
@@ -32,7 +32,7 @@
       "consumers": [
         "src/unity_resolver.py:307",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:356"
+        "src/atom_bindings.py:357"
       ],
       "producer": "UnityScript.atoms",
       "source": "src/unity_schema.py:1230"
@@ -92,7 +92,7 @@
       "owner": "ControllerPipeline",
       "ownership": "template_owned",
       "runtime_acceptance": "unverified",
-      "source": "src/micro/controller.py:689"
+      "source": "src/micro/controller.py:691"
     },
     {
       "mechanic": "board",
@@ -134,8 +134,8 @@
         "GameSequencer"
       ],
       "provenance": [
-        "src/atom_bindings.py:356",
-        "src/atom_bindings.py:522",
+        "src/atom_bindings.py:357",
+        "src/atom_bindings.py:523",
         "src/unity_generator.py:2503",
         "templates/unity/GameSequencer.cs.j2:12",
         "templates/unity/scene.unity.j2:1282"
@@ -187,7 +187,7 @@
         "templates/unity/compose/GameWiring.cs.j2:40",
         "templates/unity/scene.unity.j2:1384"
       ],
-      "provider": "src/atoms/backends/unity.py:818",
+      "provider": "src/atoms/backends/unity.py:835",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_compose.py:893",
@@ -231,7 +231,7 @@
         "src/unity_compose.py:440",
         "templates/unity/scene.unity.j2:1431"
       ],
-      "provider": "src/micro/controller.py:1016",
+      "provider": "src/micro/controller.py:1019",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_compose.py:326",
@@ -251,18 +251,18 @@
       ],
       "provenance": [
         "src/atom_bindings.py:156",
-        "src/atom_bindings.py:341",
+        "src/atom_bindings.py:342",
         "src/atoms/controller.py:201",
-        "src/micro/controller.py:1043",
+        "src/micro/controller.py:1046",
         "src/micro/controller.py:162",
-        "templates/unity/micro/controller/Controller.cs.j2:1112",
+        "templates/unity/micro/controller/Controller.cs.j2:1114",
         "templates/unity/micro/controller/Controller.cs.j2:1523",
         "templates/unity/micro/controller/Controller.cs.j2:1528",
         "templates/unity/micro/controller/Controller.cs.j2:30",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:45",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:61",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:62",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:66",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:59",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:81",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:82",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:86",
         "templates/unity/scene.unity.j2:1378",
         "templates/unity/scene.unity.j2:430"
       ],
@@ -286,21 +286,56 @@
       ],
       "provenance": [
         "src/atom_bindings.py:156",
-        "src/atom_bindings.py:341",
+        "src/atom_bindings.py:342",
         "src/atoms/controller.py:230",
-        "src/micro/controller.py:1043",
+        "src/micro/controller.py:1046",
         "src/micro/controller.py:162",
-        "templates/unity/micro/controller/Controller.cs.j2:1113",
+        "templates/unity/micro/controller/Controller.cs.j2:1115",
         "templates/unity/micro/controller/Controller.cs.j2:2017",
         "templates/unity/micro/controller/Controller.cs.j2:30",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:48",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:61",
         "templates/unity/micro/controller/FiringProvider.cs.j2:62",
-        "templates/unity/micro/controller/FiringProvider.cs.j2:73",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:81",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:82",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:93",
         "templates/unity/scene.unity.j2:1378",
         "templates/unity/scene.unity.j2:430"
       ],
       "provider": "src/atoms/backends/unity.py:469",
+      "retired_by": null,
+      "runtime_acceptance": "unverified",
+      "selection": "src/atoms/controller.py:19",
+      "template_owner_preserved": "ControllerPipeline"
+    },
+    {
+      "classification": "connected_and_owned",
+      "descriptor": "unity:AtomDef:CycleWeapon",
+      "diagnostic": "connected and owned by ControllerPipeline through atom route coroutine -> FiringProviders.CycleWeaponPlayer() -> Player IFiringProvider.TryCycleWeapon, the gate Update weapon-cycle input also calls",
+      "generated_host": "Player",
+      "lifecycle_seam": "atom route coroutine -> FiringProviders.CycleWeaponPlayer() -> Player IFiringProvider.TryCycleWeapon, the gate Update weapon-cycle input also calls",
+      "missing_seam": null,
+      "mode": "shared_firing_provider",
+      "next_slice": null,
+      "owner_candidates": [
+        "ControllerPipeline"
+      ],
+      "provenance": [
+        "src/atom_bindings.py:156",
+        "src/atom_bindings.py:342",
+        "src/atoms/controller.py:246",
+        "src/micro/controller.py:1046",
+        "src/micro/controller.py:162",
+        "templates/unity/micro/controller/Controller.cs.j2:1125",
+        "templates/unity/micro/controller/Controller.cs.j2:1126",
+        "templates/unity/micro/controller/Controller.cs.j2:2042",
+        "templates/unity/micro/controller/Controller.cs.j2:30",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:100",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:66",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:81",
+        "templates/unity/micro/controller/FiringProvider.cs.j2:82",
+        "templates/unity/scene.unity.j2:1378",
+        "templates/unity/scene.unity.j2:430"
+      ],
+      "provider": "src/atoms/backends/unity.py:485",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/atoms/controller.py:19",
@@ -310,7 +345,7 @@
   "runtime_acceptance": "unverified",
   "scope_limit": "Representative structural closure. Per-build typed atom-route bindings are persisted in schema.meta.atom_bindings by src/atom_bindings.py (R2/S4); this report makes no runtime migration, compilation claim, or advancing runtime acceptance.",
   "summary": {
-    "connected_and_owned": 6,
+    "connected_and_owned": 7,
     "retired": 1
   }
 }
