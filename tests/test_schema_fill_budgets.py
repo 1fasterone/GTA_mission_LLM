@@ -33,8 +33,10 @@ from src.llm_budgets import (
     GTA5_FILL,
     MICRO_FILL,
     UNITY_FILL,
+    ContextWall,
     FillBudget,
     ReplyTruncatedError,
+    context_wall_of,
 )
 from src.lm_studio_client import LMStudioClient
 from src.micro.npc_dialog import NpcDialogSchema
@@ -55,15 +57,21 @@ _SHA256 = {
 _GLOBAL_MAX_TOKENS = 88000    # config.yaml lm_studio.max_tokens on the E2E machine
 _LOADED_CONTEXT = 47360       # `lms ps`, qwen3.5-9b on that machine
 
-# Healthy fills in every LM Studio server log from 2025-07 to 2026-11-17: each
-# "Generated prediction" paired with its "Running chat completion", classified
-# by top-level keys, counted when finish_reason=stop with at most 1 reasoning
-# token. (n, median, max, largest prompt).
+# Healthy fills in every LM Studio server log from 2025-07: each "Generated
+# prediction" paired with its "Running chat completion", classified by
+# top-level keys, counted when finish_reason=stop with at most 1 reasoning
+# token. (n, median, max, largest prompt). GTA5 and micro run to 2026-11-17.
+# Unity was re-measured to 2026-11-29 for its 15,000 cap; to 2026-11-17 the
+# same rule gives n=330, median 3,666.5, max 10,661.
 _MEASURED = {
-    "unity": (UNITY_FILL, 330, 3666.5, 10661, 11484),
+    "unity": (UNITY_FILL, 350, 3746.5, 11418, 11484),
     "gta5": (GTA5_FILL, 53, 608, 1212, 4876),
     "micro": (MICRO_FILL, 142, 373, 1481, 2402),
 }
+# Cap / healthy max. The GTA5 and micro fills follow the ~3x rule. The Unity
+# fill's 1.31x is the user's decision of 2026-11-19 ("Yes, 15,000"): a runaway
+# ends after about 10 minutes instead of 20-25. See UNITY_FILL.
+_RATIO = {"unity": (1.1, 1.5), "gta5": (2.5, 3.5), "micro": (2.5, 3.5)}
 
 
 def _prediction(path: Path) -> tuple[str, str]:
@@ -315,12 +323,15 @@ def test_a_micro_config_below_the_budget_keeps_its_own_cap(tmp_path):
 # ── the budgets are pinned to the measured fills ───────────────────────────────
 
 @pytest.mark.parametrize("fill", sorted(_MEASURED))
-def test_each_fill_budget_is_about_3x_its_healthy_max_and_fits_the_context(fill):
+def test_each_fill_budget_keeps_its_ratio_to_its_healthy_max_and_fits_the_context(fill):
     budget, n, _median, healthy_max, max_prompt = _MEASURED[fill]
     assert n >= 50, "too small a sample to size a budget from"
     assert budget.healthy_max == healthy_max
+    low, high = _RATIO[fill]
     ratio = budget.tokens / healthy_max
-    assert 2.5 <= ratio <= 3.5, (fill, ratio)
+    assert low <= ratio <= high, (fill, ratio)
+    # No healthy fill ever measured is cut off.
+    assert budget.tokens > healthy_max
     # The cap must be reached before the context wall, or it stops nothing.
     assert budget.tokens + max_prompt < _LOADED_CONTEXT
     assert budget.tokens < _GLOBAL_MAX_TOKENS
@@ -328,7 +339,7 @@ def test_each_fill_budget_is_about_3x_its_healthy_max_and_fits_the_context(fill)
 
 def test_the_budget_values_are_pinned():
     # Changing one means re-measuring: update _MEASURED above too.
-    assert (UNITY_FILL.tokens, GTA5_FILL.tokens, MICRO_FILL.tokens) == (30_000, 3_600, 4_500)
+    assert (UNITY_FILL.tokens, GTA5_FILL.tokens, MICRO_FILL.tokens) == (15_000, 3_600, 4_500)
 
 
 @pytest.mark.parametrize("configured,extra,expected", [
@@ -355,3 +366,174 @@ def test_the_truncation_remedy_depends_on_where_the_cap_came_from(budget: FillBu
     small = budget.truncated(budget.tokens // 4, 500)
     assert f"Raise lm_studio.max_tokens to {budget.tokens:,}" in str(small)
     assert "runaway" not in str(small)
+
+
+def test_only_the_unity_fill_names_a_large_healthy_fill():
+    # Its cap is 1.31x its healthy max, so a large healthy fill can reach it,
+    # and the runaway remedy says how to tell the two apart.
+    unity = str(UNITY_FILL.truncated(UNITY_FILL.tokens, 0))
+    assert "likely a runaway" in unity
+    assert unity.endswith(UNITY_FILL.large_fill_hint)
+    assert "does not repeat, this was a large healthy fill" in unity
+    # A config cap is about the config: no hint there.
+    assert "large healthy fill" not in str(UNITY_FILL.truncated(UNITY_FILL.tokens // 4, 0))
+    # The GTA5 and micro fills keep their ~3x headroom and their wording.
+    for budget in (GTA5_FILL, MICRO_FILL):
+        assert budget.large_fill_hint == ""
+        runaway = str(budget.truncated(budget.tokens, 0))
+        assert "large healthy fill" not in runaway
+        assert runaway.endswith("Re-run, or tighten the brief.")
+
+
+# ── a cut-off at the loaded context is not a cut-off at the cap ────────────────
+#
+# Measured usage (not reply content) from the LM Studio server log of
+# 2026-11-26: six Unity fills ended finish_reason=length below any cap, each
+# with prompt + completion == 17,152, the context the model was loaded with.
+# A cap cut reports completion equal to its cap (8,192, 144 times in the logs).
+_WALL_2026_11_26 = [(9280, 7872), (9357, 7795), (9195, 7957),
+                    (9272, 7880), (9322, 7830), (9399, 7753)]
+
+
+@pytest.mark.parametrize("prompt,completion", _WALL_2026_11_26)
+def test_the_2026_11_26_cut_offs_were_the_loaded_context(prompt, completion):
+    wall = context_wall_of(prompt, completion, 15_000, backend="lm_studio")
+    assert wall == ContextWall(prompt=prompt, completion=completion)
+    assert wall.total == 17_152
+
+
+@pytest.mark.parametrize("prompt,completion,max_tokens,backend", [
+    (4195, 8192, 8192, "lm_studio"),     # completion reached the cap: the cap cut it
+    (9280, 15_000, 15_000, "lm_studio"),
+    (None, 7872, 15_000, "lm_studio"),   # a backend that reports no usage
+    (9280, None, 15_000, "lm_studio"),
+    (MagicMock(), MagicMock(), 15_000, "lm_studio"),   # a test double's attributes
+    (True, 7872, 15_000, "lm_studio"),
+    (0, 7872, 15_000, "lm_studio"),      # no prompt: not a usage count
+    (9280, 7872, None, "lm_studio"),     # the cap the call sent is unknown
+    (9280, 7872, 0, "lm_studio"),
+    # Below the cap, but on a backend where that proves nothing about the
+    # context: an OpenRouter provider's own max_completion_tokens can stop a
+    # reply there, and Ollama's context behavior is unmeasured.
+    (9280, 7872, 15_000, "openrouter"),
+    (9280, 7872, 15_000, "ollama"),
+    (9280, 7872, 15_000, None),          # a client that names no backend
+])
+def test_without_proof_of_a_context_wall_the_cap_wording_stays(
+        prompt, completion, max_tokens, backend):
+    assert context_wall_of(prompt, completion, max_tokens, backend=backend) is None
+
+
+@pytest.mark.parametrize("budget", [GTA5_FILL, MICRO_FILL, UNITY_FILL], ids=lambda b: b.purpose)
+def test_a_context_wall_cut_off_names_the_context_not_the_cap(budget: FillBudget):
+    wall = ContextWall(prompt=1_000, completion=budget.tokens - 1)
+    message = str(budget.truncated(budget.tokens, 4_321, wall=wall))
+    assert message.startswith(
+        f"{budget.purpose} reply cut off by the model's {wall.total:,}-token loaded "
+        f"context at {wall.completion:,} tokens, below its {budget.tokens:,}-token cap "
+        f"(finish_reason=length) after 4,321 chars; discarded unparsed.")
+    need = 1_000 + budget.tokens
+    assert f"context length of at least {need:,}" in message
+    assert f"--context-length {need}`" in message
+    # Neither the runaway remedy, the config remedy nor the large-fill hint:
+    # the cap never fired.
+    assert "runaway" not in message
+    assert "Raise lm_studio.max_tokens" not in message
+    assert "large healthy fill" not in message
+    # The same wall under a config cap below the budget is still the wall.
+    small = str(budget.truncated(budget.tokens // 2 + 1_000, 0,
+                                 wall=ContextWall(prompt=1_000, completion=10)))
+    assert "loaded context" in small and "Raise lm_studio.max_tokens" not in small
+
+
+class _UsageFillServer(_FillServer):
+    """`_FillServer` whose fills also report usage, as `LMStudioClient.chat` records it.
+
+    `usage` holds one (prompt_tokens, completion_tokens) pair per fill. Every
+    other call reports none.
+    """
+
+    def __init__(self, client, fill_system, concept, usage, *fills):
+        super().__init__(client, fill_system, concept, *fills)
+        self.usage = list(usage)
+
+    def __call__(self, *, system: str = "", thinking=True, **kw) -> str:
+        served = len(self.fills)
+        reply = super().__call__(system=system, thinking=thinking, **kw)
+        prompt, completion = self.usage.pop(0) if len(self.fills) < served else (None, None)
+        self.client.last_prompt_tokens = prompt
+        self.client.last_completion_tokens = completion
+        return reply
+
+
+def test_a_gta5_fill_cut_off_by_the_loaded_context_says_so(
+        gta_pipeline_config, gta_concept_text, gta_schema_json):
+    # The cut-off reply is the healthy test fill's own first half (engineer-
+    # authored), stopped where a 4,000-token context would stop it.
+    pipeline = _gta5(gta_pipeline_config)
+    server = _UsageFillServer(pipeline.llm, GTA5_SCHEMA_FILL_SYSTEM, gta_concept_text,
+                              [(2_900, 1_100), (2_900, 600)],
+                              (gta_schema_json[: len(gta_schema_json) // 2], "length"),
+                              (gta_schema_json, "stop"))
+    parsed, warned = _wire(pipeline, server)
+
+    pipeline.run("A heist at the docks")
+
+    assert parsed == [gta_schema_json]          # the cut-off reply never parsed
+    (warning,) = [w for w in warned if w.startswith("schema fill attempt 1:")]
+    assert "by the model's 4,000-token loaded context at 1,100 tokens" in warning
+    assert f"context length of at least {2_900 + GTA5_FILL.tokens:,}" in warning
+    assert "runaway" not in warning and warning.endswith("Retrying colder.")
+
+
+def test_a_micro_fill_cut_off_by_the_loaded_context_says_so(tmp_path):
+    micro = _micro()
+    healthy = _healthy_dialog()
+    server = _UsageFillServer(micro.llm, None, "An announcer.",
+                              [(1_500, 500), (1_500, 60)],
+                              (healthy[:30], "length"), (healthy, "stop"))
+    parsed, warned = _wire(micro, server)
+
+    _run_micro(micro, tmp_path)
+
+    assert parsed == [healthy]
+    (warning,) = [w for w in warned if w.startswith("schema fill attempt 1:")]
+    assert "by the model's 2,000-token loaded context at 500 tokens" in warning
+    assert "runaway" not in warning and warning.endswith("Retrying colder.")
+
+
+def test_a_fill_cut_off_at_its_cap_keeps_the_runaway_remedy_with_usage(
+        gta_pipeline_config, gta_concept_text, gta_schema_json):
+    # Usage present, but the completion reached the cap: the cap cut it.
+    cut_off, finish = _prediction(_GTA5_CUTOFF)
+    pipeline = _gta5(gta_pipeline_config)
+    server = _UsageFillServer(pipeline.llm, GTA5_SCHEMA_FILL_SYSTEM, gta_concept_text,
+                              [(4_876, GTA5_FILL.tokens), (4_876, 600)],
+                              (cut_off, finish), (gta_schema_json, "stop"))
+    _parsed, warned = _wire(pipeline, server)
+
+    pipeline.run("A heist at the docks")
+
+    (warning,) = [w for w in warned if "cut off at its" in w]
+    assert "3,600-token cap" in warning and "likely a runaway" in warning
+    assert "loaded context" not in warning
+
+
+def test_an_openrouter_fill_below_its_cap_keeps_the_cap_wording(
+        gta_pipeline_config, gta_concept_text, gta_schema_json):
+    # The same usage that proves a context wall on LM Studio proves nothing on
+    # OpenRouter, where a provider's own output limit can stop the reply.
+    pipeline = _gta5(gta_pipeline_config)
+    pipeline.llm.backend = "openrouter"
+    server = _UsageFillServer(pipeline.llm, GTA5_SCHEMA_FILL_SYSTEM, gta_concept_text,
+                              [(2_900, 1_100), (2_900, 600)],
+                              (gta_schema_json[: len(gta_schema_json) // 2], "length"),
+                              (gta_schema_json, "stop"))
+    parsed, warned = _wire(pipeline, server)
+
+    pipeline.run("A heist at the docks")
+
+    assert parsed == [gta_schema_json]          # still refused, never parsed
+    (warning,) = [w for w in warned if w.startswith("schema fill attempt 1:")]
+    assert "cut off at its 3,600-token cap" in warning
+    assert "loaded context" not in warning

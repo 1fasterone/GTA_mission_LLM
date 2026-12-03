@@ -952,3 +952,93 @@ class TestFinishReason:
         with pytest.raises(ValueError) as excinfo:
             client.extract_json(self._UNREPAIRABLE)
         assert "CONFIRMED" not in str(excinfo.value)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Reply usage — what tells a cut-off at the loaded context from one at the cap
+# (src/llm_budgets.py context_wall).
+# ══════════════════════════════════════════════════════════════════════════════
+
+class TestReplyUsage:
+    @staticmethod
+    def _reply(client, body: dict, **chat_kw) -> str:
+        from unittest.mock import MagicMock, patch
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = body
+        with patch("httpx.Client") as MockClient:
+            MockClient.return_value.__enter__.return_value.post.return_value = mock_response
+            return client.chat(system="sys", user="user", **chat_kw)
+
+    # Measured usage of a 2026-11-26 Unity fill that stopped at the loaded
+    # context (LM Studio server log), under a 15,000-token cap.
+    _WALL = {"choices": [{"message": {"content": '{"a": 1'}, "finish_reason": "length"}],
+             "usage": {"prompt_tokens": 9280, "completion_tokens": 7872,
+                       "total_tokens": 17152}}
+
+    def test_usage_and_the_sent_cap_are_recorded_from_the_reply(self, client):
+        self._reply(client, self._WALL, max_tokens=15_000)
+        assert client.last_finish_reason == "length"
+        assert (client.last_prompt_tokens, client.last_completion_tokens) == (9280, 7872)
+        assert client.last_max_tokens == 15_000
+
+    def test_a_reply_without_usage_records_none(self, client):
+        self._reply(client, {"choices": [{"message": {"content": "ok"},
+                                          "finish_reason": "stop"}]})
+        assert client.last_prompt_tokens is None and client.last_completion_tokens is None
+        assert client.last_max_tokens == 4096        # the client-wide default was sent
+
+    def test_a_call_that_fails_before_a_reply_clears_the_previous_reply(self, client):
+        from unittest.mock import patch
+
+        import httpx
+
+        self._reply(client, self._WALL, max_tokens=15_000)
+        with patch("httpx.Client") as MockClient:
+            MockClient.return_value.__enter__.return_value.post.side_effect = (
+                httpx.ReadTimeout("slow"))
+            with pytest.raises(TimeoutError):
+                client.chat(system="sys", user="user")
+        # A caller's reply_truncated() must not see the previous reply's cut-off.
+        assert client.last_finish_reason is None
+        assert client.last_prompt_tokens is None and client.last_completion_tokens is None
+        assert client.last_max_tokens is None
+
+    def test_the_server_warning_names_the_loaded_context(self, client, caplog):
+        import logging
+
+        with caplog.at_level(logging.WARNING, logger="src.lm_studio_client"):
+            self._reply(client, self._WALL, max_tokens=15_000)
+        (record,) = [r for r in caplog.records if "cut off generation" in r.getMessage()]
+        message = record.getMessage()
+        assert "at its 17152-token loaded context (prompt 9280 + completion 7872)" in message
+        assert "below max_tokens=15000" in message
+
+    def test_a_cut_off_at_the_cap_keeps_the_cap_warning(self, client, caplog):
+        import logging
+
+        body = {"choices": [{"message": {"content": '{"a": 1'}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 9280, "completion_tokens": 15_000}}
+        with caplog.at_level(logging.WARNING, logger="src.lm_studio_client"):
+            self._reply(client, body, max_tokens=15_000)
+        (record,) = [r for r in caplog.records if "cut off generation" in r.getMessage()]
+        assert "at max_tokens=15000" in record.getMessage()
+        assert "loaded context" not in record.getMessage()
+
+    def test_an_openrouter_reply_below_its_cap_is_not_called_a_context_wall(self, caplog):
+        # A provider's own max_completion_tokens can stop an OpenRouter reply
+        # below the max_tokens sent, so usage below the cap proves nothing
+        # about the context there.
+        import logging
+
+        client = LMStudioClient(base_url="https://openrouter.ai/api/v1", model="test-model",
+                                max_tokens=4096, api_key="test-key", backend="openrouter")
+        with caplog.at_level(logging.WARNING, logger="src.lm_studio_client"):
+            self._reply(client, self._WALL, max_tokens=15_000)
+        assert (client.last_prompt_tokens, client.last_completion_tokens) == (9280, 7872)
+        (record,) = [r for r in caplog.records if "cut off generation" in r.getMessage()]
+        assert "at max_tokens=15000" in record.getMessage()
+        assert "loaded context" not in record.getMessage()
+        with pytest.raises(ValueError, match="CONFIRMED") as excinfo:
+            client.extract_json('{"a": tru')
+        assert "loaded context" not in str(excinfo.value)

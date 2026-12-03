@@ -51,13 +51,20 @@ _FIXTURE_SHA256 = "a006cb450fa759682ad9a6f78aaa25a48d012b0697a9a9c8f22d6a26a28bb
 _CONCEPT = "A rain-soaked cyberpunk city where a bounty hunter races a hoverbike. PC, 3D."
 _PROMPT = "a bounty hunter chases fugitives through a neon city on a hoverbike"
 
-# Unity Step 3 fills in the LM Studio server logs of 2026-11-14 and 2026-11-17:
+# Unity Step 3 fills in the LM Studio server logs of 2026-11-14 to 2026-11-19:
 # usage.completion_tokens of every "Generated prediction" whose reply is a
-# UnitySchema fill, paired with its "Running chat completion" line. All 13
-# finished with finish_reason=stop, in 4.4-6.6 minutes each.
+# UnitySchema fill, paired with its "Running chat completion" line. All 16
+# finished with finish_reason=stop, in 4.4-7.7 minutes each. (The killed run 03
+# reply of 2026-11-17 has no completion_tokens and is not a healthy fill.) The
+# 11,418 is neon E2E wave 2 run 04 (2026-11-19), a large fill with every list
+# item distinct.
 _MEASURED_HEALTHY_FILLS = (8026, 7993, 8918, 7766, 6816, 7415, 10067,
-                           7865, 9487, 7123, 7062, 8206, 8046)
+                           7865, 9487, 7123, 7062, 8206, 8046, 6608, 7408,
+                           11418)
 _MEASURED_MAX_PROMPT_TOKENS = 9948    # largest prompt_tokens among those fills
+# The largest healthy Unity fill (finish_reason=stop, reasoning off) in every
+# LM Studio log from 2025-07 to 2026-11-29 (n=350): the same run 04 fill.
+_ALL_TIME_HEALTHY_MAX = 11418
 _LOADED_CONTEXT = 47360               # `lms ps`, qwen3.5-9b on the E2E machine
 _GLOBAL_MAX_TOKENS = 88000            # config.yaml lm_studio.max_tokens there
 
@@ -200,7 +207,8 @@ def test_a_cut_off_fill_is_a_failed_attempt_and_the_colder_retry_runs(tmp_path):
     first, second = diagnostics.fill_attempts
     assert first["error_type"] == "ReplyTruncatedError"
     assert first["raw_response"] == runaway            # kept for diagnosis
-    assert "30,000-token cap" in first["error"] and "118,392 chars" in first["error"]
+    assert f"{SCHEMA_FILL_TOKENS:,}-token cap" in first["error"]
+    assert "118,392 chars" in first["error"]
     assert second["error"] is None
     assert diagnostics.schema_source == "schema_llm"
     assert diagnostics.schema.project_name == "NeonBounty"
@@ -266,18 +274,24 @@ def test_a_config_below_the_budget_keeps_its_own_cap(tmp_path):
 # ── (c) the budget is pinned to the measured fills ─────────────────────────────
 
 def test_the_fill_budget_is_pinned_to_the_measured_healthy_fills():
-    assert len(_MEASURED_HEALTHY_FILLS) == 13
-    assert statistics.median(_MEASURED_HEALTHY_FILLS) == 7993
-    assert max(_MEASURED_HEALTHY_FILLS) == 10067
-    # Those 13 are a subset of every healthy Unity fill in the logs since 2025-07
-    # (n=330, max 10,661). That wider max is the one the budget is sized from,
-    # and tests/test_schema_fill_budgets.py pins it.
-    assert max(_MEASURED_HEALTHY_FILLS) <= SCHEMA_FILL_HEALTHY_MAX_TOKENS == 10661
+    assert len(_MEASURED_HEALTHY_FILLS) == 16
+    assert statistics.median(_MEASURED_HEALTHY_FILLS) == 7929
+    assert min(_MEASURED_HEALTHY_FILLS) == 6608
+    assert max(_MEASURED_HEALTHY_FILLS) == 11418
+    # Those 16 are a subset of every healthy Unity fill in the logs since 2025-07
+    # (n=350), and their largest is also the all-time max, the one the budget
+    # is sized from. tests/test_schema_fill_budgets.py pins the wider sample.
+    assert max(_MEASURED_HEALTHY_FILLS) == _ALL_TIME_HEALTHY_MAX
+    assert SCHEMA_FILL_HEALTHY_MAX_TOKENS == _ALL_TIME_HEALTHY_MAX
 
+    # The user's decision of 2026-11-19 ("Yes, 15,000"): a tight cap that ends
+    # a runaway after about 10 minutes, not the ~3x rule the other fills keep.
     # Changing the budget means re-measuring: update the samples above too.
-    assert SCHEMA_FILL_TOKENS == 30_000
+    assert SCHEMA_FILL_TOKENS == 15_000
     ratio = SCHEMA_FILL_TOKENS / SCHEMA_FILL_HEALTHY_MAX_TOKENS
-    assert 2.5 <= ratio <= 3.5, ratio
+    assert 1.1 <= ratio <= 1.5, ratio
+    # It still cuts no healthy fill ever measured, the all-time largest included.
+    assert SCHEMA_FILL_TOKENS > _ALL_TIME_HEALTHY_MAX
     # The cap must be reached before the context wall, or it stops nothing.
     assert SCHEMA_FILL_TOKENS + _MEASURED_MAX_PROMPT_TOKENS < _LOADED_CONTEXT
     assert SCHEMA_FILL_TOKENS < _GLOBAL_MAX_TOKENS
@@ -301,13 +315,17 @@ def test_the_smallest_applicable_cap_wins(visual_compile, configured, expected):
 def test_the_truncation_remedy_depends_on_where_the_cap_came_from():
     runaway = schema_fill_truncated(SCHEMA_FILL_TOKENS, 118_392)
     assert isinstance(runaway, ValueError)
-    assert "30,000-token cap" in str(runaway) and "118,392 chars" in str(runaway)
+    assert f"{SCHEMA_FILL_TOKENS:,}-token cap" in str(runaway)
+    assert "118,392 chars" in str(runaway)
     assert "likely a runaway" in str(runaway)
     assert "only lengthens the loop" in str(runaway)
+    # The cap is tight, so the message also names the other possible cause.
+    assert "does not repeat, this was a large healthy fill" in str(runaway)
 
     small = schema_fill_truncated(8192, 20_000)
-    assert "Raise lm_studio.max_tokens to 30,000" in str(small)
+    assert f"Raise lm_studio.max_tokens to {SCHEMA_FILL_TOKENS:,}" in str(small)
     assert "runaway" not in str(small)
+    assert "large healthy fill" not in str(small)
 
 
 def test_extract_json_no_longer_prescribes_a_bigger_cap_for_a_confirmed_cut_off():
@@ -318,3 +336,63 @@ def test_extract_json_no_longer_prescribes_a_bigger_cap_for_a_confirmed_cut_off(
     message = str(excinfo.value)
     assert "Raise lm_studio.max_tokens" not in message
     assert "runaway" in message
+
+
+# ── a fill cut off by the loaded context, not the cap ──────────────────────────
+
+# Measured usage (not reply content) of the first 2026-11-26 cut-off in the LM
+# Studio server log: a Unity fill stopped at 7,872 completion tokens with a
+# 9,280-token prompt, 17,152 in all, the context the model was loaded with.
+_WALL_PROMPT, _WALL_COMPLETION = 9280, 7872
+
+
+def test_a_fill_cut_off_by_the_loaded_context_says_so_and_the_colder_retry_runs(tmp_path):
+    # The cut-off reply is the healthy test fill's own first half (engineer-
+    # authored). The client records each fill's usage the way
+    # LMStudioClient.chat does.
+    healthy = _healthy_fill()
+    pipeline = _pipeline(tmp_path)
+    server, parsed = _wire(pipeline, (healthy[: len(healthy) // 2], "length"),
+                           (healthy, "stop"))
+    usage = [(_WALL_PROMPT, _WALL_COMPLETION), (_WALL_PROMPT, 900)]
+
+    def _with_usage(**kw):
+        is_fill = kw.get("system") == UNITY_SCHEMA_FILL_SYSTEM
+        reply = server(**kw)
+        prompt, completion = usage.pop(0) if is_fill else (None, None)
+        pipeline.llm.last_prompt_tokens, pipeline.llm.last_completion_tokens = prompt, completion
+        return reply
+
+    pipeline.llm.chat = MagicMock(side_effect=_with_usage)
+    with pytest.raises(RuntimeError, match="stop after the fill"):
+        pipeline.run(_PROMPT)
+
+    assert server.fill_max_tokens == [SCHEMA_FILL_TOKENS, SCHEMA_FILL_TOKENS]
+    assert parsed == [healthy]                       # the cut-off half never parsed
+    first, second = pipeline.run_diagnostics.fill_attempts
+    assert first["error_type"] == "ReplyTruncatedError"
+    assert first["error"].startswith(
+        "Step 3 schema fill reply cut off by the model's 17,152-token loaded context "
+        "at 7,872 tokens, below its 15,000-token cap (finish_reason=length)")
+    need = _WALL_PROMPT + SCHEMA_FILL_TOKENS
+    assert f"`lms load <model> --context-length {need}`" in first["error"]
+    # The cap never fired: neither the runaway remedy nor the large-fill hint.
+    assert "runaway" not in first["error"]
+    assert "large healthy fill" not in first["error"]
+    assert second["error"] is None
+    (warning,) = [w for w in pipeline.run_diagnostics.warnings
+                  if w.startswith("schema fill attempt 1:")]
+    assert "loaded context" in warning and warning.endswith("Retrying colder.")
+
+
+def test_extract_json_names_a_confirmed_context_wall():
+    client = LMStudioClient("http://localhost:1234/v1")
+    client.last_finish_reason = "length"
+    client.last_prompt_tokens, client.last_completion_tokens = _WALL_PROMPT, _WALL_COMPLETION
+    client.last_max_tokens = SCHEMA_FILL_TOKENS
+    with pytest.raises(ValueError, match="CONFIRMED") as excinfo:
+        client.extract_json('{"a": tru')     # unrepairable, so the error fires
+    message = str(excinfo.value)
+    assert "the model's loaded context (finish_reason=length), not at max_tokens" in message
+    assert "17,152-token context" in message
+    assert "runaway" not in message
