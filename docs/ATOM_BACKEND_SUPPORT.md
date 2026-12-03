@@ -176,13 +176,35 @@ Each atom in a route carries its provider: the Unity lowerer it reaches
   groups. `atom_bindings.spawner_2d_skip_reason` reports their routes as
   unattached, with the reason. A UI board (`locomotion='none'`) takes the
   generic `SpawnGroup` branch in every game type.
-- **`self`.** The entity atoms' `entity` param reserves `self` (any case): the
-  GameObject running the sequence. `Despawn self` lowers to
-  `Destroy(gameObject);`. `SetHealth`/`EquipWeapon` `self` read the host.
+- **`self`.** Every `entity_ref` param that names a scene object reserves
+  `self` (any case): the GameObject running the sequence. Each Unity scene
+  lookup goes through one helper, `_subject_object`, so the token means the
+  same thing in `Despawn`, `SetHealth`, `EquipWeapon`, `MoveToEntity`,
+  `Follow`, `CameraLookAt` and `LookAt`. `SpawnEntity.entity_type` is a prefab
+  key, not a scene object. `Despawn self` lowers to `Destroy(gameObject);`.
   `GameObject.Find("self")` matched nothing, and a group's own name does not
   match its spawned instances (`<group>_<i>`), so before this every canned
-  `collect`/`pickup`/`die` despawn was a no-op. The GTA5 `_despawn` still
-  ignores its `entity` arg and deletes the ped nearest the player.
+  `collect`/`pickup`/`die` despawn was a no-op. A guard test renders every
+  lowerer with each `entity_ref` set to `self` and refuses any
+  `Find("self")`. The GTA5 `_despawn` still ignores its `entity` arg and
+  deletes the ped nearest the player.
+- **`Despawn self` ends with no `yield break`.** `Destroy` is deferred to the
+  end of the frame, and destroying the host stops its coroutines. So the
+  sequence ends at its next frame yield, and nothing runs on a destroyed
+  object. Same-frame atoms after it still run, as authored. A `yield break`
+  would drop them silently and make each host's closing `yield return null;`
+  unreachable. A Roslyn compile of the canned `collect`/`pickup`/`die`
+  behaviors against the Unity reference assemblies asserts no CS0162.
+- **Destroying a shared host.** `AtomBinding.destroys_host` records a lowered
+  atom whose C# destroys the GameObject it runs on, read from the snippet
+  (a bare `Destroy(gameObject)`). On an entity route, that is the canned
+  despawn. On any scene-level host (`_GameSequencer`, or a custom script's
+  `Main Camera`, `Player`, `GameManager` or `_CustomScripts`), it destroys an
+  object the scene builds once and shares, every component on it included, so
+  it is warned instead of the generic empty-host message. `destroys_host` is
+  an additive optional field of `atom-bindings` v1. A saved record without it
+  replays identically, except a route that despawns its host (any canned
+  `collect`/`pickup`/`die` entity), which drifts once and is re-stamped.
 - **Versioned replay.** Pipeline, `unity-validate` and `unity_eval.replay` all go
   through `generate()`. A saved record that matches is confirmed. One that drifts
   is reported route by route. One this compiler cannot read (another version, an

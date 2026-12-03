@@ -97,6 +97,19 @@ _SELF_PROVISIONED = re.compile(
 _HOST_MEMBER = re.compile(
     r"(?<![\w.?])(transform|gameObject|GetComponents?(?:InChildren|InParent)?|"
     r"SendMessage(?:Upwards)?|BroadcastMessage)\b")
+# A bare `Destroy(gameObject)` removes the host itself (`Despawn self`); one
+# reached through another object (`_dgo`) or a component does not.
+_DESTROY_HOST = re.compile(r"(?<![\w.?])Destroy\(\s*(?:this\s*\.\s*)?gameObject\s*\)")
+
+
+def _code_only(code: str) -> str:
+    """The snippet with string literals emptied and line comments dropped."""
+    return _LINE_COMMENT.sub("", _STRING_LITERAL.sub('""', code))
+
+
+def destroys_host(code: str) -> bool:
+    """True when a lowered snippet destroys the GameObject it runs on."""
+    return bool(_DESTROY_HOST.search(_code_only(code)))
 
 
 def host_members(code: str) -> list[str]:
@@ -110,8 +123,7 @@ def host_members(code: str) -> list[str]:
     code = _HOST_TERNARY.sub(
         lambda match: "gameObject " if match.group(1) == match.group(2) else "", code)
     code = _SELF_PROVISIONED.sub("", code)
-    code = _LINE_COMMENT.sub("", _STRING_LITERAL.sub('""', code))
-    return sorted(set(_HOST_MEMBER.findall(code)))
+    return sorted(set(_HOST_MEMBER.findall(_code_only(code))))
 
 
 class RuntimeProvider(BaseModel):
@@ -144,7 +156,7 @@ _CONTRACT_REMEDY: dict[str, str] = {
 def runtime_provider(code: str,
                      implementers: Mapping[str, str]) -> Optional[RuntimeProvider]:
     """The runtime contract a lowered snippet resolves, or None."""
-    stripped = _LINE_COMMENT.sub("", _STRING_LITERAL.sub('""', code))
+    stripped = _code_only(code)
     for call, (contract, host) in _RUNTIME_CONTRACTS.items():
         if call in stripped:
             return RuntimeProvider(contract=contract, host=host,
@@ -169,6 +181,9 @@ class AtomBinding(BaseModel):
     # Lowered atoms only (R3): args an atom that declares no parameters was
     # given. Its lowerer reads none of them, so they change nothing.
     ignored_args: list[str] = Field(default_factory=list)
+    # Lowered atoms only: its emitted C# destroys the host it runs on
+    # (`Despawn self` -> `Destroy(gameObject);`).
+    destroys_host: bool = False
 
     @property
     def host_dependent(self) -> bool:
@@ -240,7 +255,7 @@ def bind_atom(index: int, invocation: AtomInvocation,
         return AtomBinding(index=index, atom=name, status="lowered",
                            provider=_provider(handler), host_members=host_members(code),
                            runtime_provider=runtime_provider(code, implementers or {}),
-                           ignored_args=ignored)
+                           ignored_args=ignored, destroys_host=destroys_host(code))
     if definition is not None:
         status: AtomStatus = "descriptive" if "unity" in definition.engines else "unsupported"
         return AtomBinding(index=index, atom=name, status=status)
@@ -437,7 +452,19 @@ def _route_messages(record: AtomBindings) -> list[str]:
             messages.append(f"atom bindings: {route.source} does not run — {route.finding}")
         for binding in route.atoms:
             if binding.status == "lowered":
-                if binding.host_dependent and route.host in EMPTY_HOSTS:
+                if binding.destroys_host and route.host not in (None, ENTITY_SPAWNER_HOST):
+                    # A spawned entity instance despawning itself is the canned
+                    # collect/pickup/die ending. A scene-level host is built
+                    # once by the scene template and shared, so nothing
+                    # re-creates it.
+                    messages.append(
+                        f"atom bindings: {route.source}[{binding.index}] {binding.atom!r} "
+                        f"destroys its own host, {route.host}, a scene object built once "
+                        f"and shared, not a spawned entity: every component on it goes "
+                        f"too ({route.host_class} included), and the rest of the "
+                        "sequence stops at its next frame yield; author it in the atoms "
+                        "of the entity it should remove")
+                elif binding.host_dependent and route.host in EMPTY_HOSTS:
                     messages.append(
                         f"atom bindings: {route.source}[{binding.index}] {binding.atom!r} "
                         f"acts on its own host ({', '.join(binding.host_members)}), but "

@@ -419,7 +419,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:27"
+        "src/atoms/entity.py:35"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -484,7 +484,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:55"
+        "src/atoms/entity.py:63"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -1278,7 +1278,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:40"
+        "src/atoms/entity.py:48"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -1409,7 +1409,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:12"
+        "src/atoms/entity.py:20"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -2414,7 +2414,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:27"
+        "src/atoms/entity.py:35"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -2479,7 +2479,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:55"
+        "src/atoms/entity.py:63"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -3273,7 +3273,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:40"
+        "src/atoms/entity.py:48"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",
@@ -3404,7 +3404,7 @@
       "category": "entity",
       "classification": "executable",
       "definitions": [
-        "src/atoms/entity.py:12"
+        "src/atoms/entity.py:20"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "passed",

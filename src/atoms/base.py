@@ -17,7 +17,9 @@ ParamType = Literal[
     "float", "int", "bool", "string",
     "vector3",      # {"x": 0, "y": 0, "z": 0}
     "color",        # {"r": 1, "g": 1, "b": 1, "a": 1}
-    "entity_ref",   # name of a scene entity / prefab key
+    "entity_ref",   # name of a scene entity / prefab key; where it names a
+                    # scene object, "self" (any case) is the GameObject
+                    # running the sequence (src/atoms/entity.py)
     "anim_clip",    # animation clip name
     "sfx_id",       # sound effect identifier
     "vfx_id",       # particle effect identifier
