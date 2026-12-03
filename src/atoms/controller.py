@@ -237,17 +237,22 @@ CONTROLLER_ATOMS: list[AtomDef] = [
         engines=["unity"],
         params=[],
     ),
+    # R4 (S6): CycleWeapon selects the Player's next weapon through the same
+    # firing provider (IFiringProvider.TryCycleWeapon, src/firing_provider.py)
+    # the scroll wheel calls. The weapon loadout (ControllerSchema.weapons) is
+    # the one list of weapons, so the atom takes no params: a weapon_count
+    # here could only be ignored or become a second owner.
     AtomDef(
         name="CycleWeapon",
         category="controller",
-        description="Switch to the next or previous weapon in the loadout (scroll / E & Q).",
+        description=("Switch the Player to the next weapon in its loadout through its "
+                     "firing provider (the same gate as the scroll wheel); a refusal "
+                     "names its reason."),
         duration="instant",
         side_effects=["weapon_slot"],
         aliases=["cycle_weapon", "switch_weapon", "next_weapon"],
         engines=["unity"],
-        params=[
-            AtomParam(name="weapon_count", type="int", default=3, description="Number of weapons in the loadout"),
-        ],
+        params=[],
     ),
     AtomDef(
         name="ThrowGrenade",

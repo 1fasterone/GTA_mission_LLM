@@ -164,9 +164,10 @@ def provides_firing(abilities: "list[str]", variant: str) -> bool:
 
     The one firing provider (R3, S5; R4, S6; src/firing_provider.py):
     Controller.cs.j2 renders the shooting section, gated on the "shoot"
-    ability, and implements the contract there; the Shoot atom fires and the
-    Reload atom reloads through it. The other templates render no firing code,
-    so a "shoot" ability there provides nothing.
+    ability, and implements the contract there; the Shoot atom fires, the
+    Reload atom reloads and the CycleWeapon atom switches weapon through it.
+    The other templates render no firing code, so a "shoot" ability there
+    provides nothing.
     """
     return "shoot" in abilities and controller_template(variant) == "Controller.cs.j2"
 
@@ -311,7 +312,8 @@ class ControllerSchema(BaseModel):
     magazine_size: int  = 30
     reload_time:  float = 2.0
     shoot_range:  float = 100.0
-    # Per-weapon loadout (cycle_weapon switches _weaponIndex through this).
+    # Per-weapon loadout (TryCycleWeapon() switches _weaponIndex through this;
+    # the cycle_weapon ability adds the scroll input that calls it).
     weapons: list[WeaponDef] = Field(default_factory=list)
     # Reserve ammo a pickup (inventory "restore_ammo" effect) refills —
     # ReloadRoutine() draws from this instead of an infinite refill.
@@ -833,9 +835,10 @@ class ControllerPipeline(UnityMicroPipeline):
             schema.abilities = [a for a in schema.abilities if a != "sprint"]
 
         # cycle_weapon switches between weapon-loadout entries — meaningless
-        # without "shoot", and SwitchWeapon() reclamps _currentAmmo against
-        # the shoot ability's own fields, so cycle_weapon-without-shoot would
-        # be a compile-time symbol gap (CS0103), not just a no-op.
+        # without "shoot", and its input calls TryCycleWeapon(), which the
+        # shoot section declares beside the loadout it switches through, so
+        # cycle_weapon-without-shoot would be a compile-time symbol gap
+        # (CS0103), not just a no-op.
         if "cycle_weapon" in schema.abilities and "shoot" not in schema.abilities:
             schema.abilities.append("shoot")
 
@@ -1035,10 +1038,10 @@ class ControllerPipeline(UnityMicroPipeline):
             count += 1
 
         if provides_firing(schema.abilities, variant):
-            # The contract the class implements and the Shoot and Reload
-            # atoms reach it through. The generator emits a contract-only
-            # copy instead when such an atom is lowered and no composed
-            # controller provides it.
+            # The contract the class implements and the Shoot, Reload and
+            # CycleWeapon atoms reach it through. The generator emits a
+            # contract-only copy instead when such an atom is lowered and no
+            # composed controller provides it.
             (scripts_dir / firing_provider.SCRIPT).write_text(
                 env.get_template(firing_provider.TEMPLATE).render(
                     emitter="Unity Micro Pipeline"),

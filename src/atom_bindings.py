@@ -329,11 +329,12 @@ def contract_implementers_for(composed_units: Optional[list] = None) -> dict[str
     """The composed class that implements each runtime contract on its host (R3, S5).
 
     A class implements the contract for the lowered C# only where that C#
-    looks: ``FiringProviders.FirePlayer()`` and ``ReloadPlayer()`` resolve the
-    object tagged Player, which hosts exactly the units on the ``player``
-    target. A shooting controller on another target is not the implementer, so
-    the build warns instead of recording a provider ``Shoot`` or ``Reload`` can
-    never reach. The compose graph places at most one player controller per
+    looks: ``FiringProviders.FirePlayer()``, ``ReloadPlayer()`` and
+    ``CycleWeaponPlayer()`` resolve the object tagged Player, which hosts
+    exactly the units on the ``player`` target. A shooting controller on
+    another target is not the implementer, so the build warns instead of
+    recording a provider ``Shoot``, ``Reload`` or ``CycleWeapon`` can never
+    reach. The compose graph places at most one player controller per
     project.
     """
     implementers: dict[str, str] = {}

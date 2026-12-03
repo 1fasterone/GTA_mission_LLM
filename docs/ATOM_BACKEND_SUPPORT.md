@@ -57,15 +57,16 @@ They are never presented as real Pipeline LLM output or actual scene bindings.
 
 | Backend | Executable lowerers | Descriptive gaps | Unsupported definitions | Dispatch-only helpers |
 | --- | ---: | ---: | ---: | ---: |
-| Unity | 73 | 23 | 0 | 0 |
+| Unity | 74 | 22 | 0 | 0 |
 | GTA5 | 26 | 0 | 70 | 0 |
 
-The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, CycleWeapon,
-Dash, Descend, Dodge, Grab, Interact, MeleeAttack, Nitro, OpenInventory, OpenMap,
-Pause, Pitch, PrimaryAttack, RollPlane, SecondaryAttack, Throttle, ThrowGrenade
-and UseItem, all baselined for S6. `fire` remains an alias of canonical `Shoot`,
-which R3 lowered (see "Shared firing provider" below). R4 lowered `Reload`, the
-first S6 behavior (see "Shared reload gate" below).
+The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, Dash, Descend,
+Dodge, Grab, Interact, MeleeAttack, Nitro, OpenInventory, OpenMap, Pause, Pitch,
+PrimaryAttack, RollPlane, SecondaryAttack, Throttle, ThrowGrenade and UseItem,
+all baselined for S6. `fire` remains an alias of canonical `Shoot`, which R3
+lowered (see "Shared firing provider" below). R4 lowered `Reload`, the first S6
+behavior (see "Shared reload gate" below), and `CycleWeapon`, the second (see
+"Shared weapon-cycle gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -340,8 +341,81 @@ yield per pass). The acceptance host ends in `Despawn` so it runs exactly once;
 a looping host would reload every frame.
 
 Scope limit: the controller stays template-owned (`protected_template_owners`)
-until every S6 behavior is covered. R4 shares one more gate; the other 23
-baselined controller atoms are still descriptive.
+until every S6 behavior is covered. R4 shares one more gate here; the remaining
+baselined controller atoms are still descriptive (see the next section).
+
+## Shared weapon-cycle gate (R4, S6)
+
+`CycleWeapon` is the second S6 behavior. It and the controller's weapon-cycle
+input (the scroll wheel) now reach one gate on the same provider, so the
+selected weapon keeps one owner.
+
+```mermaid
+flowchart LR
+  input[Controller.Update scroll input] -->|forward or back| gate
+  atom[CycleWeapon atom in any route host] --> resolve[FiringProviders.CycleWeaponPlayer]
+  resolve -->|forward| gate[IFiringProvider.TryCycleWeapon on the Player]
+  gate -->|SingleWeapon / Reloading| refuse[CycleWeaponResult, nothing changed]
+  gate --> routine[SwitchWeapon: next or previous entry, wrapping]
+  routine --> ammo[rounds the new magazine cannot hold return to reserve]
+```
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Contract | `FiringProvider.cs.j2`; `firing_provider.ATOM_CALLS` / `ATOM_GATES` | `CycleWeaponResult`, `IFiringProvider.TryCycleWeapon(bool forward)`, `CurrentWeaponIndex`, `FiringProviders.CycleWeaponPlayer()` on the same Player resolver |
+| Implementer | `Controller.cs.j2` with the `shoot` ability | `TryCycleWeapon()` refuses in a fixed order (SingleWeapon, Reloading) and is the only caller of `SwitchWeapon()`; only the routine writes `_weaponIndex` |
+| Weapon-cycle input | `Update`, with the `cycle_weapon` ability: `if (scroll > 0f) TryCycleWeapon(forward: true);` and `forward: false` for scroll down | Both input backends read one `scroll` value; neither switches on its own |
+| Lowerer | `src/atoms/backends/unity.py:_cycle_weapon` | Emits only `FiringProviders.CycleWeaponPlayer()` (the next weapon); `NoProvider` is a logged error with its remedy, any other refusal a logged warning naming its `CycleWeaponResult` |
+| Typed binding | `AtomBinding.runtime_provider` | The same `{contract, host, implementer}` record and no-implementer warning as `Shoot` and `Reload` |
+| Ownership audit | `unity:AtomDef:CycleWeapon`, `shared_firing_provider` | Built by the same `_firing_connection` helper. The seam requires both scroll lines to call the gate and `SwitchWeapon()` to be reached from exactly one call site, inside `TryCycleWeapon()` |
+
+Per-variant coverage is the same split as `Reload`: the twelve firing variants
+render the gate, compile with Roslyn against the real Unity reference
+assemblies with a two-weapon loadout and the lowered `CycleWeapon`, `Reload`
+and `Shoot`, and run in Play Mode. The vehicles prune both `shoot` and
+`cycle_weapon`; pointer and multi_mode render other templates. For those five
+the atom has no implementer: a build warning and a contract-only copy, so it
+compiles and refuses at runtime.
+
+Decisions:
+
+- **The gate ships with `shoot`; the ability adds only the input.** Every
+  `IFiringProvider` implementer must implement `TryCycleWeapon`, so the gate and
+  `SwitchWeapon()` moved from the `cycle_weapon` section into the `shoot`
+  section. Without the ability, a one-weapon loadout refuses `SingleWeapon`, and
+  an authored multi-weapon loadout can be switched by the atom but not by the
+  player. A test pins that `cycle_weapon` adds exactly the scroll input.
+- **CycleWeapon takes no parameters.** Its former `weapon_count` duplicated the
+  loadout (`ControllerSchema.weapons`), exactly as `Shoot`'s and `Reload`'s
+  params did. A saved schema that still passes it is named per build
+  (`ignored_args`), never rewritten. The atom always selected the next weapon
+  (`next_weapon` is its alias); it gains no direction parameter, so no new
+  vocabulary.
+- **A one-weapon loadout is refused.** The old input "switched" to the same
+  weapon and sent `OnWeaponChanged` every scroll tick. `TryCycleWeapon()` now
+  returns `SingleWeapon` and changes nothing.
+- **A reload finishes on the weapon it started on.** The old input switched
+  mid-reload, so a reload timed by one weapon filled another's magazine.
+  `TryCycleWeapon()` refuses `Reloading`, as `TryFire()` does.
+- **A switch never destroys rounds.** The magazine is shared across the
+  loadout. The old clamp to the new weapon's `magazine_size` discarded the
+  excess. Those rounds now return to reserve.
+
+Evidence: `tests/test_cycle_weapon_provider.py` (variant split, per-variant
+gate, the ability's input-only diff, both input backends, lowerer, binding,
+generation with and without an implementer, an entity route, replay and drift,
+the ownership seam and its mutations, per-variant Roslyn compiles), and the Play
+Mode acceptance. `CycleWeaponProviderPlayModeTests` runs every firing variant's
+two-weapon shooter through the lowered atom, hosted by the generated
+`ArsenalBehavior` (`entities[Arsenal].atoms` = `[CycleWeapon, Despawn self]`),
+and through the provider's own gate. It walks Switched (with the returned
+round), forward and backward wrap, and Reloading through both paths, then
+SingleWeapon on the same variant's one-weapon reload shooter.
+
+Scope limit: the controller stays template-owned (`protected_template_owners`)
+until every S6 behavior is covered. The other 22 baselined controller atoms are
+still descriptive. Ammunition stays one shared magazine and reserve; per-weapon
+magazines would be a loadout change, not part of this gate.
 
 ## Ownership and reachability
 
@@ -368,9 +442,9 @@ baselined controller atoms are still descriptive.
 - The inventory enumerates every registered Unity/GTA micro and all its variants.
   Controller (including pointer/multi_mode), board, rules and projectile gameplay
   remain template-owned. ModelPipeline is an asset pipeline, not a gameplay
-  provider. R3 and R4 add no owner: `Shoot` and `Reload` reach the controller's
-  own firing-provider gates (`shared_firing_provider`), and movement, physics
-  and avatar ownership are unchanged.
+  provider. R3 and R4 add no owner: `Shoot`, `Reload` and `CycleWeapon` reach
+  the controller's own firing-provider gates (`shared_firing_provider`), and
+  movement, physics and avatar ownership are unchanged.
 
 ## Migration queue and compatibility
 
@@ -385,7 +459,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
-| S6 | In progress (R4): `Reload` lowered through `IFiringProvider.TryReload` in every firing variant; 23 controller atoms remain, one behavior per PR, with per-variant advancing tests |
+| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon` in every firing variant; 22 controller atoms remain, one behavior per PR, with per-variant advancing tests |
 | S7–S8 | Migrate legal board operations and rules progression through one owner |
 
 The audit does not alter schemas, atom names, aliases, emitted C#, GUIDs or scene

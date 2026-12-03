@@ -38,7 +38,7 @@ Reviewed on main `538b4d3` (2026-12-02).
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
 | S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice; 23 baseline entries still name S6; controller stays in `protected_template_owners`. Live on `538b4d3`: support audit Unity 73 executable / 23 descriptive, ownership audit 6 `connected_and_owned` / 1 `retired` |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (branch `codex/r4-s6-cycle-weapon`, see "R4 progress: CycleWeapon"). 22 baseline entries still name S6; controller stays in `protected_template_owners`. On that branch: support audit Unity 74 executable / 22 descriptive, ownership audit 7 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
 
 Merged since the last review but not mechanics slices, so not in the table:
@@ -71,7 +71,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, 23 remain) one behavior per PR with per-variant advancing tests. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` on `codex/r4-s6-cycle-weapon`, 22 remain) one behavior per PR with per-variant advancing tests. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -283,6 +283,45 @@ Not covered: Play Mode acceptance does not cover 2D; no live E2E run had
 reached codegen when #309 merged; nothing calls `OnDeath()` yet. A saved
 schema's `meta.atom_bindings` for a collect/pickup/die entity reports drift
 (`entity_spawn` to the new trigger) on replay, which is expected.
+
+### R4 progress: CycleWeapon
+
+Branch `codex/r4-s6-cycle-weapon`, the second S6 behavior, on the same firing
+provider as `Reload`. `unity:CycleWeapon` left the baseline (22 S6 entries
+remain). The controller stays in `protected_template_owners`.
+
+| Item | Change |
+| --- | --- |
+| One gate | `Controller.cs.j2` gains `TryCycleWeapon(bool forward)` on `IFiringProvider`: it refuses SingleWeapon, then Reloading, and is the only caller of `SwitchWeapon()`. The scroll input is `if (scroll > 0f) TryCycleWeapon(forward: true);` and `forward: false` for scroll down, in both input backends. |
+| Placement | The gate and `SwitchWeapon()` moved from the `cycle_weapon` section into the `shoot` section, because every implementer must satisfy the interface. The `cycle_weapon` token now adds only the scroll input (a test pins the diff). |
+| Contract | `FiringProvider.cs.j2` adds `CycleWeaponResult`, `TryCycleWeapon()`, `CurrentWeaponIndex` and `FiringProviders.CycleWeaponPlayer()`. `src/firing_provider.py` adds `CycleWeapon` to `ATOM_CALLS` / `ATOM_GATES`. |
+| Lowerer | `_cycle_weapon` emits only `FiringProviders.CycleWeaponPlayer()`, the next weapon. `NoProvider` is a logged error; any other refusal is a logged warning naming its `CycleWeaponResult`. |
+| Vocabulary | `CycleWeapon` takes no parameters (`weapon_count` duplicated the loadout); passed args are named per build in `ignored_args`. No direction param was added: the atom already meant "next" (`next_weapon`). |
+| Behavior fixes | A one-weapon loadout is refused (`SingleWeapon`). Before, every scroll tick "switched" to the same weapon and sent `OnWeaponChanged`. A switch mid-reload is refused (`Reloading`). Before, a reload timed by one weapon filled another's magazine. Rounds above the new weapon's magazine return to reserve. Before, the clamp destroyed them. |
+| Ownership audit | `unity:AtomDef:CycleWeapon` is `shared_firing_provider` / `connected_and_owned`, through a third `_FIRING_GATE_PROOFS` entry. No new proof code. |
+
+Evidence (local, this branch):
+
+- `tests/test_cycle_weapon_provider.py`: 67 tests. Per variant: the gate in
+  all 12 firing variants, its absence plus the no-implementer warning and
+  contract-only copy in all 5 others, and a Roslyn compile of each firing
+  variant's two-weapon controller with the lowered `CycleWeapon` (twice),
+  `Reload` and `Shoot`. The compile runs against the real Unity 6000.1.4f1
+  reference assemblies.
+- `tools/run_firing_provider_acceptance.ps1`: a clean Unity 6000.1.4f1 project
+  (`FiringProvider_20261202_213003`) compiled the emitted sources with 0 C#
+  errors, and all 36 Play Mode tests passed. That is the earlier 23 plus 13 for
+  this step: `CYCLE_WEAPON_PROVIDER_VARIANT_PASS` for each of the 12 firing
+  variants, and `CYCLE_WEAPON_PROVIDER_NO_PROVIDER_PASS`. Each variant case
+  runs the lowered atom through the generated `ArsenalBehavior`
+  (`entities[Arsenal].atoms` = `[CycleWeapon, Despawn self]`) and calls the
+  gate directly. It walks Switched (one round back to reserve), forward and
+  backward wrap, and Reloading through both paths. It then checks SingleWeapon
+  on the same variant's one-weapon reload shooter.
+
+Not covered: hardware scroll input in Play Mode (batchmode cannot drive it;
+the `Update -> TryCycleWeapon` calls are proven structurally). No receiver of
+`OnWeaponChanged` exists in the repo; the message is still sent, unchanged.
 
 ## Trace answer
 

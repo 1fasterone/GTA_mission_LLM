@@ -216,7 +216,11 @@ def test_controller_cycle_weapon_bakes_per_weapon_arrays(dummy_config):
     cs = p.jinja().get_template("Controller.cs.j2").render(s=s, variant="third_person")
     assert 'new string[] { "Pistol", "Shotgun" }' in cs
     assert "new float[] { 15.0f, 60.0f }" in cs   # weaponDamage
-    assert "_currentAmmo = Mathf.Min(_currentAmmo, weaponMagazineSize[_weaponIndex]);" in cs
+    # R4 (S6): a switch keeps what fits the new magazine and returns the rest
+    # to reserve (the magazine is shared); TryCycleWeapon() is its one caller.
+    assert "int kept = Mathf.Min(_currentAmmo, weaponMagazineSize[_weaponIndex]);" in cs
+    assert "_reserveAmmo += _currentAmmo - kept;" in cs
+    assert "if (scroll > 0f) TryCycleWeapon(forward: true);" in cs
 
 
 def test_controller_add_ammo_reserve_flow(dummy_config):

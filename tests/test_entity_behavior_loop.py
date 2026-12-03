@@ -12,6 +12,8 @@ Every schema below is engineer-authored test data, never Pipeline LLM output.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from src.atoms import ATOM_REGISTRY
@@ -359,12 +361,17 @@ def test_the_editor_acceptance_runs_the_entity_trigger_cases():
     assert RELOAD_ENTITY_ATOMS[-1].args == {"entity": "self"}
     runner = (root / "tools/run_firing_provider_acceptance.ps1").read_text(encoding="utf-8")
     assert '"EntityTriggerPlayModeTests.cs")' in runner
-    assert "ReloadProviderPlayModeTests;EntityTriggerPlayModeTests" in runner
+    # The Play Mode filter names the fixture, whatever other fixtures run beside it.
+    test_filter = re.search(r'"-testFilter",\s*"([^"]+)"', runner)
+    assert test_filter is not None
+    assert "EntityTriggerPlayModeTests" in test_filter.group(1).split(";")
     markers = ("ENTITY_TRIGGER_UNTOUCHED_PASS", "ENTITY_TRIGGER_RIGIDBODY_CONTACT_PASS",
                "ENTITY_TRIGGER_CHARACTER_CONTACT_PASS", "ENTITY_TRIGGER_UNTAGGED_PASS")
     for marker in markers:
         assert f'"{marker}"' in runner
-    assert "$expectedPassed = 6 + $reloadShooters.Count + 1 + 4" in runner
+    # The expected count closes with the four entity-trigger cases.
+    expected = re.search(r"^\$expectedPassed = (.+)$", runner, re.M)
+    assert expected is not None and expected.group(1).rstrip().endswith("+ 4")
     test = (root / "tests/unity_firing_provider/EntityTriggerPlayModeTests.cs"
             ).read_text(encoding="utf-8")
     assert "coin.AddComponent<CoinBehavior>();" in test

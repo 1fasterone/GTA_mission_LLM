@@ -256,6 +256,19 @@ _FIRING_GATE_PROOFS: dict[str, _FiringGateProof] = {
         routine_declaration="IEnumerator ReloadRoutine()",
         input_name="reload",
     ),
+    # R4 (S6), second behavior.
+    "CycleWeapon": _FiringGateProof(
+        tokens=(
+            (_FIRING_TEMPLATE, "CycleWeaponResult TryCycleWeapon(bool forward);"),
+            (_FIRING_TEMPLATE, "public static CycleWeaponResult CycleWeaponPlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (scroll > 0f) TryCycleWeapon(forward: true);"),
+            (_CONTROLLER_TEMPLATE, "if (scroll < 0f) TryCycleWeapon(forward: false);"),
+        ),
+        gate_signature="public CycleWeaponResult TryCycleWeapon(bool forward)",
+        routine_call="SwitchWeapon(",
+        routine_declaration="void SwitchWeapon(",
+        input_name="weapon-cycle",
+    ),
 }
 # What every provider-lowered atom shares: the resolver finds the contract on
 # the Player, the micro emits the contract, and the implementer sits there.
@@ -290,8 +303,9 @@ def _method_body(lines: list[str], signature: str) -> list[str] | None:
 def _firing_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
     """Prove ``atom`` and its player input reach one firing-provider gate.
 
-    R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload the
-    same way. Returns ``(lifecycle_seam, missing_seam, provenance)``. Each
+    R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload and
+    CycleWeapon -> TryCycleWeapon the same way. Returns
+    ``(lifecycle_seam, missing_seam, provenance)``. Each
     proof is read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
     shared only if its private routine is reached from exactly one call site,
@@ -630,8 +644,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             ],
             template_owner_preserved="ControllerPipeline",
         ),
-        # R3 (S5) Shoot and R4 (S6) Reload: each atom and its player input
-        # share one firing-provider gate.
+        # R3 (S5) Shoot and R4 (S6) Reload and CycleWeapon: each atom and
+        # its player input share one firing-provider gate.
         *[_firing_connection(atom, baseline, firing_owners)
           for atom in firing_provider.ATOM_CALLS],
     ]

@@ -73,7 +73,14 @@ fails validation too: every representative route has a provider.
   `ControllerPipeline`. The seam also requires `ReloadRoutine()` to be reached
   from exactly one call site, inside `TryReload()`: an auto-reload that starts
   the routine elsewhere, or a gate that no longer starts it, loses the seam.
-  Each atom is proven separately, so breaking one route leaves the other owned.
+- Unity `CycleWeapon` lowers to `FiringProviders.CycleWeaponPlayer()`, which
+  calls `IFiringProvider.TryCycleWeapon(forward: true)` on the Player: the same
+  gate the controller's `Update` weapon-cycle (scroll) input calls (R4, S6).
+  Same helper, same owner. Its seam requires both scroll lines to call the gate
+  and `SwitchWeapon()` to be reached from exactly one call site, inside
+  `TryCycleWeapon()`: an input that switches directly loses the seam.
+- Each atom is proven separately, so breaking one route leaves the others
+  owned.
 
 ## Authority boundary
 
