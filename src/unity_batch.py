@@ -243,6 +243,13 @@ def run_child(
     The child gets its own process group, so Ctrl-C reaches only this driver,
     which then kills the child's whole tree and re-raises. A child that writes
     nothing for `stall_seconds` is killed and reported `stalled`.
+
+    `on_start` gets `Popen.pid`. On Windows, when `cmd[0]` is a venv's
+    python.exe, that is the venv launcher, which runs the real interpreter as
+    its own child and waits for it, so it is not the child's `os.getpid()`.
+    It is still the handle to keep: the launcher lives as long as the
+    interpreter (a sound liveness probe for `_recover`), and `kill_tree`
+    walks the tree from it to the interpreter and whatever that started.
     """
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":

@@ -9,11 +9,15 @@ report) there. No Pipeline LLM, LM Studio or Unity Editor is involved.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import textwrap
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -415,31 +419,75 @@ def test_stop_with_no_driver_running_leaves_nothing_behind(tmp_path):
 
 
 _HOLD_LOCK = (
-    "import sys, time\n"
+    "import os, sys, time\n"
     "from pathlib import Path\n"
     "from src.unity_batch import Batch\n"
     "Batch.load(Path(sys.argv[1])).acquire()\n"
-    "print('held', flush=True)\n"
+    "print(os.getpid(), flush=True)\n"
     "time.sleep(60)\n"
 )
 
 
-@pytest.fixture
-def lock_holder():
-    """A real second process holding a batch's driver lock, killed hard at the end."""
-    procs: list[subprocess.Popen[str]] = []
+# A launcher-shaped parent: runs the rest of its argv as its own child, waits
+# for it and exits with its code, as a Windows venv's python.exe does. Through
+# it a process's Popen.pid is never its os.getpid() on any platform, so the
+# tests that care see the Windows venv case on Linux CI too.
+_LAUNCH = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))"
+_PYTHON_SHAPES = ["direct", "launched"]
 
-    def start(batch: Batch) -> subprocess.Popen[str]:
-        proc = subprocess.Popen([sys.executable, "-c", _HOLD_LOCK, str(batch.path)],
+
+def _python(shape: str) -> list[str]:
+    """The command prefix that starts Python `direct`ly or behind a launcher."""
+    return [sys.executable] if shape == "direct" else [sys.executable, "-c", _LAUNCH, sys.executable]
+
+
+@dataclass
+class _Holder:
+    """A process holding a batch's driver lock.
+
+    `pid` is the interpreter that took the lock, as it reports itself. It is
+    not always `proc.pid`: on Windows a venv's python.exe is a launcher that
+    runs the real interpreter as its own child, so `Popen.pid` names the
+    launcher. On Linux the two are the same process unless `_LAUNCH` is used.
+    """
+    proc: subprocess.Popen[str]
+    pid: int
+
+
+def _kill_hard(pid: int) -> None:
+    """SIGKILL on POSIX. On Windows os.kill with any other signal is
+    TerminateProcess. Either way no cleanup code runs in the target."""
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+@pytest.fixture(params=_PYTHON_SHAPES)
+def lock_holder(request):
+    """A real second process holding a batch's driver lock, its whole chain killed hard at the end.
+
+    Run once started directly and once behind a launcher-shaped parent.
+    """
+    holders: list[_Holder] = []
+
+    def start(batch: Batch) -> _Holder:
+        proc = subprocess.Popen(_python(request.param) + ["-c", _HOLD_LOCK, str(batch.path)],
                                 cwd=str(ub.REPO_ROOT), stdout=subprocess.PIPE, text=True)
-        procs.append(proc)
-        assert proc.stdout is not None and proc.stdout.readline().strip() == "held"
-        return proc
+        assert proc.stdout is not None
+        line = proc.stdout.readline().strip()
+        if not line.isdigit():
+            proc.kill()
+            proc.wait()
+            pytest.fail(f"the lock holder did not report its pid (got {line!r})")
+        holder = _Holder(proc=proc, pid=int(line))
+        holders.append(holder)
+        return holder
 
     yield start
-    for proc in procs:
-        proc.kill()
-        proc.wait()
+    for holder in holders:
+        if holder.proc.poll() is None:          # still up, so holder.pid is still its own
+            with contextlib.suppress(OSError):  # it may end on its own meanwhile
+                _kill_hard(holder.pid)          # the interpreter holding the lock
+            holder.proc.kill()                  # and the launcher in front of it, if any
+        holder.proc.wait()
 
 
 def test_a_live_driver_blocks_a_second_driver_and_manifest_edits(tmp_path, lock_holder):
@@ -648,13 +696,15 @@ def test_a_driver_killed_hard_releases_the_batch(tmp_path, lock_holder):
     # No stale lock to judge: the OS drops the lock with the process, and a
     # dead holder's pid left in driver.lock is ignored.
     batch = _batch(tmp_path, target=1)
-    proc = lock_holder(batch)
-    holder = proc.pid
-    assert batch.live_driver_pid() == holder
-    proc.kill()        # SIGKILL / TerminateProcess: no cleanup code runs
-    proc.wait()        # reaped, so no zombie keeps the pid on Linux
-    assert not pid_alive(holder)
-    assert json.loads(batch.lock_path.read_text(encoding="utf-8"))["pid"] == holder
+    holder = lock_holder(batch)
+    assert batch.live_driver_pid() == holder.pid
+    _kill_hard(holder.pid)     # the process holding the lock; no cleanup code runs
+    # Direct on Linux: reaps the holder, so no zombie keeps its pid. Behind a
+    # launcher (a Windows venv, or `_LAUNCH`): each launcher reaps and exits
+    # only after the process it waits on has exited.
+    holder.proc.wait()
+    assert not pid_alive(holder.pid)
+    assert json.loads(batch.lock_path.read_text(encoding="utf-8"))["pid"] == holder.pid
     assert batch.live_driver_pid() is None
     result = _driver(batch, _Plan(tmp_path, ["pass"])).drive(DriveOptions())
     assert result.exit_code == 0 and len(_reload(batch).finished()) == 1
@@ -694,3 +744,65 @@ def test_cli_refuses_runs_zero_instead_of_defaulting_to_ten(tmp_path, monkeypatc
     assert result.exit_code == 1
     assert "--runs must be at least 1" in _flat(result.output)
     assert not Batch.exists(tmp_path / "out" / "_batches" / "zero")
+
+
+# ── Windows venv launcher: the recorded child pid is the launcher's ────────────
+
+_SPAWN_AND_HANG = (
+    "import os, subprocess, sys, time\n"
+    "kid = subprocess.Popen([sys.executable, '-c', "
+    "'import os, time; print(os.getpid(), flush=True); time.sleep(60)'], "
+    "stdout=subprocess.PIPE, text=True)\n"
+    "print('pids', os.getpid(), kid.stdout.readline().strip(), flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def _running(pid: int) -> bool:
+    """A process that has not exited yet.
+
+    `pid_alive` also counts a Linux zombie (exited, not yet reaped). A killed
+    process whose parent died first is reaped by PID 1, which some containers
+    never do, so here a zombie counts as stopped.
+    """
+    if not pid_alive(pid):
+        return False
+    if sys.platform != "linux":
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
+    except OSError:
+        return False                         # gone between the two checks
+    # "pid (comm) state ...": comm may hold spaces or parens, so split at the last ")".
+    return stat[stat.rfind(b")") + 2:][:1] not in (b"Z", b"X")
+
+
+@pytest.mark.parametrize("shape", _PYTHON_SHAPES)
+def test_the_recorded_child_pid_reaches_the_interpreter_and_what_it_started(tmp_path, shape):
+    # On Windows a venv's python.exe is a launcher that runs the interpreter as
+    # its own child, so the pid run_child records (a run's `child_pid`) is the
+    # launcher's, not the interpreter's. It is still the right handle: the
+    # launcher lives as long as the interpreter, so `_recover` sees the run
+    # alive, and kill_tree walks the tree from it to the interpreter and to
+    # whatever that started (Unity, Blender). Killing the launcher alone would
+    # not reach a grandchild, which leaves the launcher's job object.
+    # `launched` puts a launcher in front on every platform.
+    started: list[int] = []
+    seen: dict[str, Any] = {}
+
+    def on_line(line: str) -> None:
+        if line.startswith("pids "):
+            seen["pids"] = [int(p) for p in line.split()[1:]]
+            seen["recorded_alive"] = python_alive(started[0])
+
+    outcome = ub.run_child(_python(shape) + ["-c", _SPAWN_AND_HANG], cwd=tmp_path,
+                           log_path=tmp_path / "child.log", stall_seconds=3.0,
+                           on_line=on_line, on_start=started.append, poll_seconds=0.1)
+    assert outcome.stalled
+    assert seen.get("recorded_alive") is True, seen
+    interpreter, grandchild = seen["pids"]
+    deadline = time.monotonic() + 15
+    while (_running(interpreter) or _running(grandchild)) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _running(interpreter), "kill_tree left the interpreter running"
+    assert not _running(grandchild), "kill_tree left the interpreter's child running"
