@@ -39,6 +39,25 @@ def _b(v: Any, default: bool = True) -> str:
     return "true" if v else "false"
 
 
+# The reserved subject token of every `entity_ref` param that names a scene
+# object (src/atoms/base.py): "self" (any case, surrounding space ignored) is
+# the GameObject running the sequence. GameObject.Find("self") matches
+# nothing, and an entity group's own name does not match its spawned instances
+# either (EntitySpawner names them "<group>_<i>"), so the token is the only
+# way a sequence can name its host. Every scene lookup below resolves through
+# `_subject_object`, so the token means one thing in every atom.
+SELF_TOKEN = "self"
+
+
+def _is_self(entity: str) -> bool:
+    return entity.strip().lower() == SELF_TOKEN
+
+
+def _subject_object(entity: str) -> str:
+    """The C# expression for the GameObject an entity_ref arg names."""
+    return "gameObject" if _is_self(entity) else f"GameObject.Find(\"{entity}\")"
+
+
 # ── Snippet generators (one per atom) ─────────────────────────────────────────
 
 def _move_to(args: dict) -> str:
@@ -60,7 +79,7 @@ def _move_to_entity(args: dict) -> str:
     speed     = _f(args.get("speed", 5))
     stop_dist = _f(args.get("stop_dist", 1))
     return (
-        f"var _et = GameObject.Find(\"{entity}\");\n"
+        f"var _et = {_subject_object(entity)};\n"
         f"if (_et != null) {{\n"
         f"    while (Vector3.Distance(transform.position, _et.transform.position) > {stop_dist})\n"
         f"    {{\n"
@@ -94,7 +113,7 @@ def _follow(args: dict) -> str:
     distance = _f(args.get("distance", 2))
     speed    = _f(args.get("speed", 4))
     return (
-        f"var _ft = GameObject.Find(\"{target}\");\n"
+        f"var _ft = {_subject_object(target)};\n"
         f"if (_ft != null) {{\n"
         f"    var _fpos = _ft.transform.position - _ft.transform.forward * {distance};\n"
         f"    transform.position = Vector3.MoveTowards(transform.position, _fpos, {speed} * Time.deltaTime);\n"
@@ -141,7 +160,7 @@ def _blend_animation(args: dict) -> str:
 def _camera_look_at(args: dict) -> str:
     target = _s(args.get("target", "Player"))
     return (
-        f"var _ct = GameObject.Find(\"{target}\");\n"
+        f"var _ct = {_subject_object(target)};\n"
         f"if (_ct != null && Camera.main != null)\n"
         f"    Camera.main.transform.LookAt(_ct.transform);"
     )
@@ -325,23 +344,6 @@ def _spawn_entity(args: dict) -> str:
     )
 
 
-# The reserved subject token of the entity atoms (src/atoms/entity.py): an
-# `entity` arg of "self" (any case) is the GameObject running the sequence.
-# GameObject.Find("self") matches nothing, and an entity group's own name does
-# not match its spawned instances either (EntitySpawner names them
-# "<group>_<i>"), so the token is the only way a sequence can act on its host.
-SELF_TOKEN = "self"
-
-
-def _is_self(entity: str) -> bool:
-    return entity.strip().lower() == SELF_TOKEN
-
-
-def _subject_object(entity: str) -> str:
-    """The C# expression for the GameObject an entity arg names."""
-    return "gameObject" if _is_self(entity) else f"GameObject.Find(\"{entity}\")"
-
-
 def _named_or_host(entity: str) -> str:
     """SetHealth/EquipWeapon's target. ``self`` is the host. ``Player`` keeps
     its historical meaning (the host, through the ternary atom_bindings reads
@@ -354,8 +356,13 @@ def _named_or_host(entity: str) -> str:
 def _despawn(args: dict) -> str:
     entity = _s(args.get("entity", "Entity"))
     if _is_self(entity):
-        # Destroy is deferred to the end of the frame, so the statement after
-        # it (the sequence's closing frame yield) still runs.
+        # Deliberately no `yield break`. Destroy is deferred to the end of the
+        # frame, and destroying the host stops every coroutine on it, so the
+        # sequence ends at its next frame yield and nothing ever runs on a
+        # destroyed object. Atoms authored after this one in the same frame
+        # still run, as written. A `yield break` here would drop them silently
+        # and make every host's closing `yield return null;` unreachable
+        # (CS0162 in each canned collect/pickup/die behavior).
         return "Destroy(gameObject);"
     return (
         f"var _dgo = {_subject_object(entity)};\n"
@@ -715,7 +722,7 @@ def _look_at(args: dict) -> str:
     duration = float(args.get("duration", 0.0))
     if duration <= 0:
         return (
-            f'var _laT = GameObject.Find("{target}");\n'
+            f'var _laT = {_subject_object(target)};\n'
             f'if (_laT != null) {{\n'
             f'    var _laD = _laT.transform.position - transform.position; _laD.y = 0f;\n'
             f'    if (_laD != Vector3.zero) transform.rotation = Quaternion.LookRotation(_laD);\n'
@@ -723,7 +730,7 @@ def _look_at(args: dict) -> str:
         )
     dur = _f(duration)
     return (
-        f'var _laT = GameObject.Find("{target}");\n'
+        f'var _laT = {_subject_object(target)};\n'
         f'if (_laT != null) {{\n'
         f'    float _laEl = 0f;\n'
         f'    while (_laEl < {dur}) {{\n'

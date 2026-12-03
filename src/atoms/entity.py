@@ -1,9 +1,17 @@
 """Entity atoms — create, destroy, or mutate game entities.
 
-``entity`` params reserve one token: ``self`` (any case) is the GameObject that
-runs the sequence, the spawned instance an entity behavior is attached to. A
+Every ``entity_ref`` param that names a scene object reserves one token:
+``self`` (any case) is the GameObject that runs the sequence, the spawned
+instance an entity behavior is attached to. That covers ``entity`` here and
+the ``entity``/``target`` of MoveToEntity, Follow, CameraLookAt and LookAt. A
 spawned instance is named ``<group>_<i>``, so its own group name does not find
-it. Unity lowers ``self`` to ``gameObject`` (src/atoms/backends/unity.py).
+it. Unity lowers ``self`` to ``gameObject`` (``_subject_object`` in
+src/atoms/backends/unity.py). SpawnEntity's ``entity_type`` is a prefab key,
+not a scene object, so the token has no meaning there.
+
+On a scene-level host (``_GameSequencer``, a custom script's camera, player,
+game-manager or systems object), ``Despawn self`` destroys that shared object,
+and src/atom_bindings.py reports it.
 """
 
 from .base import AtomDef, AtomParam

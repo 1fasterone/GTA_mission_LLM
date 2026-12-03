@@ -5,7 +5,7 @@
         "src/capability_resolver.py:260",
         "src/capability_resolver.py:317",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:341"
+        "src/atom_bindings.py:356"
       ],
       "producer": "UnitySchema.atoms",
       "source": "src/unity_schema.py:1310"
@@ -22,7 +22,7 @@
       "consumers": [
         "src/unity_resolver.py:307",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:341"
+        "src/atom_bindings.py:356"
       ],
       "descriptor_source": "src/atoms/behavior_map.py:31",
       "producer": "EntitySpec.atoms and behavior map",
@@ -32,7 +32,7 @@
       "consumers": [
         "src/unity_resolver.py:307",
         "src/unity_generator.py:2503",
-        "src/atom_bindings.py:341"
+        "src/atom_bindings.py:356"
       ],
       "producer": "UnityScript.atoms",
       "source": "src/unity_schema.py:1230"
@@ -134,13 +134,13 @@
         "GameSequencer"
       ],
       "provenance": [
-        "src/atom_bindings.py:341",
-        "src/atom_bindings.py:495",
+        "src/atom_bindings.py:356",
+        "src/atom_bindings.py:522",
         "src/unity_generator.py:2503",
         "templates/unity/GameSequencer.cs.j2:12",
         "templates/unity/scene.unity.j2:1282"
       ],
-      "provider": "src/atoms/backends/unity.py:294",
+      "provider": "src/atoms/backends/unity.py:313",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_schema.py:1310",
@@ -164,7 +164,7 @@
         "templates/unity/EntityBehavior.cs.j2:18",
         "templates/unity/EntitySpawner.cs.j2:495"
       ],
-      "provider": "src/atoms/backends/unity.py:44",
+      "provider": "src/atoms/backends/unity.py:63",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_resolver.py:307",
@@ -187,7 +187,7 @@
         "templates/unity/compose/GameWiring.cs.j2:40",
         "templates/unity/scene.unity.j2:1384"
       ],
-      "provider": "src/atoms/backends/unity.py:811",
+      "provider": "src/atoms/backends/unity.py:818",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_compose.py:893",
@@ -250,8 +250,8 @@
         "ControllerPipeline"
       ],
       "provenance": [
-        "src/atom_bindings.py:144",
-        "src/atom_bindings.py:326",
+        "src/atom_bindings.py:156",
+        "src/atom_bindings.py:341",
         "src/atoms/controller.py:201",
         "src/micro/controller.py:1043",
         "src/micro/controller.py:162",
@@ -266,7 +266,7 @@
         "templates/unity/scene.unity.j2:1378",
         "templates/unity/scene.unity.j2:430"
       ],
-      "provider": "src/atoms/backends/unity.py:446",
+      "provider": "src/atoms/backends/unity.py:453",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/atoms/controller.py:19",
@@ -285,8 +285,8 @@
         "ControllerPipeline"
       ],
       "provenance": [
-        "src/atom_bindings.py:144",
-        "src/atom_bindings.py:326",
+        "src/atom_bindings.py:156",
+        "src/atom_bindings.py:341",
         "src/atoms/controller.py:230",
         "src/micro/controller.py:1043",
         "src/micro/controller.py:162",
@@ -300,7 +300,7 @@
         "templates/unity/scene.unity.j2:1378",
         "templates/unity/scene.unity.j2:430"
       ],
-      "provider": "src/atoms/backends/unity.py:462",
+      "provider": "src/atoms/backends/unity.py:469",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/atoms/controller.py:19",
