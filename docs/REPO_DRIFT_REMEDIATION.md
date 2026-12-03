@@ -1,6 +1,7 @@
 # Repository drift remediation
 
-Status reviewed: 2026-11-07
+Phase table (0-9) last reviewed: 2026-11-07. Mechanics realignment, the
+slice tables and the remaining plan reviewed: 2026-12-02, on main `538b4d3`.
 
 This table tracks implemented roadmap mechanisms. It does not mean every broad
 roadmap exit criterion is universally proven. In particular, authority is
@@ -24,21 +25,30 @@ mutation. See `docs/PHASE3_SCHEMA_AUTHORITY.md`.
 ## Mechanics realignment status
 
 Slices S0-S8 are defined in `docs/ATOM_BACKEND_SUPPORT.md` (migration queue).
-Reviewed on main `1d75000`.
+Reviewed on main `538b4d3` (2026-12-02).
 
 | Slice | State | Evidence |
 | --- | --- | --- |
 | S0 atom/backend support audit | Done | #283; `support_audit --check` passes (Unity 65 executable / 25 descriptive / 6 internal) |
-| S0 vocabulary/alias review | Done (R1) | All 16 `S0-followup-*` entries closed; one owner per token, dialog/escort helpers registered, six capability placeholders retired (Unity 71 executable / 25 descriptive / 0 internal) |
+| S0 vocabulary/alias review | Done (R1) | All 16 `S0-followup-*` entries closed; one owner per token, dialog/escort helpers registered, six capability placeholders retired (at R1: Unity 71 executable / 25 descriptive / 0 internal) |
 | S1 Roslyn API extraction | Done | #284, #285 |
 | S2 consumer cutover | Done; R0 closeout complete | `c239ac8`; R0 removed the surviving tables, binder and erasers (see R0) |
 | S3 ownership closure | Done | #289; 3 `connected_and_owned`, 2 `connected_but_not_attached`, 1 `missing_provider` |
 | Phase 3 schema authority | Done | #290 |
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
-| S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants; 23 baseline entries still name S6; controller stays in `protected_template_owners` |
+| S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice; 23 baseline entries still name S6; controller stays in `protected_template_owners`. Live on `538b4d3`: support audit Unity 73 executable / 23 descriptive, ownership audit 6 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
+
+Merged since the last review but not mechanics slices, so not in the table:
+the completion-budget series (#310 Unity Step 3 fill, #311 GTA5/micro fills,
+#314 Unity Step 2 concept and resumable `unity-batch`, #316 GTA5/micro
+concepts, #315 Unity fill cap lowered to 15,000, #320 a cut-off at the model's loaded
+context reported apart from one at the cap), whose measurements live in the
+`src/llm_budgets.py` docstring and `docs/UNITY_BATCH.md`, and #312 (Step 5
+layout reserves instance bodies and chord-spaces rings; see
+`docs/LAYOUT_ARCHETYPES.md`).
 
 ## Remaining plan
 
@@ -61,7 +71,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms one behavior per PR with per-variant advancing tests. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, 23 remain) one behavior per PR with per-variant advancing tests. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -73,9 +83,12 @@ advancing Editor test exists for that slice.
 
 Open decisions:
 
-- `codex/recover-mechanics-playtest` (9 commits, September) applies
+- `codex/recover-mechanics-playtest` (9 commits, September-October) applies
   deterministic schema and atom patches outside the resolver. Port it as
   resolver claims under the Phase 3 authority model, or archive it.
+  **Still undecided on 2026-12-02** and not assigned to an R-step. The branch
+  is 9 commits ahead of and 43 behind `main` (head `8bc1c91`, 2026-10-20;
+  merge-base `2c6858a`, #263), so it predates Phase 3 (#290) and S2 (#292).
 - ~~Framework member tables in R0~~ — decided: real Unity reference
   assemblies (`component_api.unity_editor`), both tables deleted. See R0.
 - ~~R1 collision policy~~ — decided: one owner per token, enforced at import
@@ -244,6 +257,32 @@ within one frame. #302 fixed the template. The acceptance host keeps
 
 Not covered: hardware reload input in Play Mode (batchmode cannot drive it;
 the `Update -> TryReload` call is proven structurally).
+
+### R4 completion (#309)
+
+Same slice, after #302 and #307. It finishes the `Reload` behavior's acceptance
+host; it does not close S6, and the support baseline is unchanged (23 entries).
+
+| Item | Change |
+| --- | --- |
+| `Despawn self` | `self` (any case) is the reserved subject token and lowers to `Destroy(gameObject);`. It had lowered to `GameObject.Find("self")`, which matches nothing, so every canned `collect`/`pickup`/`die` sequence left its host standing. `SetHealth` and `EquipWeapon` honour `self` too. No new atom vocabulary. |
+| Trigger gating | `EntityBehavior.cs.j2` ran every sequence from `Start()`, which a working `Despawn self` would have turned into deleting each pickup the frame it spawned. `behavior_map.behavior_trigger(atoms)` now derives the trigger from the atoms themselves, with no schema field: canned `collect`/`pickup` is `player_contact`, `die` is `death`, anything else is `spawn`. A `player_contact` host runs once, latched, when its collider or attached rigidbody is tagged `Player`; a `death` host waits for `OnDeath()`. |
+| Behavior-name matching | `expand_behavior` matches whole tokens against a word-form table; "soldier", "diesel" and "purchase" no longer match `die` or `chase`. |
+| 2D spawn paths | `PlaceRow2D` and `PlaceGroup2DTopDown` never added the behavior component, so no 2D group's behavior ran. Both do now; groups the 2D builders leave out are reported as unattached with the reason (`atom_bindings.spawner_2d_skip_reason`). |
+| Bindings | `Trigger` gains `player_contact` and `death`. A `death` route stays attached and carries a loud finding: nothing sends `OnDeath` yet, so the sequence is dormant. |
+
+Evidence (from #309, local): `tools/run_firing_provider_acceptance.ps1` on a
+fresh Unity 6000.1.4f1 project compiled with 0 C# errors and passed 23 of 23
+Play Mode tests. That is the earlier 19 plus four in
+`EntityTriggerPlayModeTests.cs`: an untouched coin survives 30 frames, a
+Player-tagged dynamic `Rigidbody` and a Player-tagged `CharacterController` each
+destroy it, and an untagged mover does not. The 12 reload shooters now also
+assert their Armory host is destroyed. Full `pytest` passed (5439, 0 failed).
+
+Not covered: Play Mode acceptance does not cover 2D; no live E2E run had
+reached codegen when #309 merged; nothing calls `OnDeath()` yet. A saved
+schema's `meta.atom_bindings` for a collect/pickup/die entity reports drift
+(`entity_spawn` to the new trigger) on replay, which is expected.
 
 ## Trace answer
 
