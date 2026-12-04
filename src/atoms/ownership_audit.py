@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 
-from .. import firing_provider
+from .. import provider_contracts
 from .backends import unity
 from .behavior_map import MICROGEN_ATOM_MAP, expand_behavior
 from .support_audit import BASELINE
@@ -175,17 +175,25 @@ def _unity_companion_emitters() -> list[str]:
     return sorted(emitters)
 
 
-_FIRING_TEMPLATE = "templates/unity/micro/controller/" + firing_provider.TEMPLATE
 _CONTROLLER_TEMPLATE = "templates/unity/micro/controller/Controller.cs.j2"
-# A C# class declaration (not a comment or the interface itself) whose base
-# list names the firing contract.
-_IMPLEMENTS_FIRING = re.compile(
-    r"^\s*(?:public\s+|internal\s+)?(?:(?:sealed|abstract|partial)\s+)*class\s+\S.*?:"
-    r".*\b" + re.escape(firing_provider.CONTRACT) + r"\b")
 
 
-def _firing_owner_candidates() -> dict[str, str]:
-    """The owner of every template class that implements IFiringProvider.
+def _contract_template(contract: provider_contracts.ProviderContract) -> str:
+    """The repo-relative template that declares ``contract``."""
+    return "templates/unity/" + contract.project_template
+
+
+def _implements(contract_name: str) -> re.Pattern[str]:
+    """A C# class declaration (not a comment or the interface itself) whose
+    base list names ``contract_name``."""
+    return re.compile(
+        r"^\s*(?:public\s+|internal\s+)?(?:(?:sealed|abstract|partial)\s+)*class\s+\S.*?:"
+        r".*\b" + re.escape(contract_name) + r"\b")
+
+
+def _provider_owner_candidates(
+        contract: provider_contracts.ProviderContract) -> dict[str, str]:
+    """The owner of every template class that implements ``contract``.
 
     A micro template's owner is the registered pipeline that renders it; any
     other template is its own owner. Two implementers would be two candidate
@@ -193,12 +201,13 @@ def _firing_owner_candidates() -> dict[str, str]:
     """
     from ..micro import REGISTRY
 
+    implements = _implements(contract.contract)
     templates_root = ROOT / "templates/unity"
     owners: dict[str, str] = {}
     for path in sorted(templates_root.rglob("*.j2")):
         relative = path.relative_to(ROOT).as_posix()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not _IMPLEMENTS_FIRING.search(line):
+            if not implements.search(line):
                 continue
             parts = path.relative_to(templates_root).parts
             pipeline = REGISTRY.get(parts[1]) if len(parts) > 2 and parts[0] == "micro" else None
@@ -213,8 +222,8 @@ def _optional_token_ref(relative: str, token: str) -> str | None:
         return None
 
 
-class _FiringGateProof(NamedTuple):
-    """What proves one atom reaches its controller gate through the provider."""
+class _GateProof(NamedTuple):
+    """What proves one atom reaches its controller gate through its provider."""
 
     # Tokens that must exist: the contract member, its resolver and the
     # controller's gate, plus the input line that calls the same gate.
@@ -229,9 +238,13 @@ class _FiringGateProof(NamedTuple):
     input_name: str
 
 
-_FIRING_GATE_PROOFS: dict[str, _FiringGateProof] = {
+_FIRING_TEMPLATE = _contract_template(provider_contracts.FIRING)
+_GRENADE_TEMPLATE = _contract_template(provider_contracts.GRENADE)
+# One proof per atom in provider_contracts.CONTRACTS; _provider_seam reads the
+# atom's contract (its resolver call, gate, host) from there.
+_GATE_PROOFS: dict[str, _GateProof] = {
     # R3 (S5).
-    "Shoot": _FiringGateProof(
+    "Shoot": _GateProof(
         tokens=(
             (_FIRING_TEMPLATE, "FireResult TryFire();"),
             (_FIRING_TEMPLATE, "public static FireResult FirePlayer()"),
@@ -245,7 +258,7 @@ _FIRING_GATE_PROOFS: dict[str, _FiringGateProof] = {
         input_name="fire",
     ),
     # R4 (S6).
-    "Reload": _FiringGateProof(
+    "Reload": _GateProof(
         tokens=(
             (_FIRING_TEMPLATE, "ReloadResult TryReload();"),
             (_FIRING_TEMPLATE, "public static ReloadResult ReloadPlayer()"),
@@ -257,7 +270,7 @@ _FIRING_GATE_PROOFS: dict[str, _FiringGateProof] = {
         input_name="reload",
     ),
     # R4 (S6), second behavior.
-    "CycleWeapon": _FiringGateProof(
+    "CycleWeapon": _GateProof(
         tokens=(
             (_FIRING_TEMPLATE, "CycleWeaponResult TryCycleWeapon(bool forward);"),
             (_FIRING_TEMPLATE, "public static CycleWeaponResult CycleWeaponPlayer()"),
@@ -269,20 +282,42 @@ _FIRING_GATE_PROOFS: dict[str, _FiringGateProof] = {
         routine_declaration="void SwitchWeapon(",
         input_name="weapon-cycle",
     ),
+    # R4 (S6), third behavior: the first gate on its own contract.
+    "ThrowGrenade": _GateProof(
+        tokens=(
+            (_GRENADE_TEMPLATE, "GrenadeResult TryThrowGrenade();"),
+            (_GRENADE_TEMPLATE, "public static GrenadeResult ThrowPlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (grenadeDown) TryThrowGrenade();"),
+            # Without a prefab the gate still throws: the controller builds
+            # the fallback grenade and its fuse.
+            (_CONTROLLER_TEMPLATE, ": BuildFallbackGrenade(origin);"),
+            ("templates/unity/micro/controller/GrenadeFuse.cs.j2", "public void Detonate()"),
+        ),
+        gate_signature="public GrenadeResult TryThrowGrenade()",
+        routine_call="LaunchGrenade()",
+        routine_declaration="void LaunchGrenade()",
+        input_name="grenade",
+    ),
 }
-# What every provider-lowered atom shares: the resolver finds the contract on
-# the Player, the micro emits the contract, and the implementer sits there.
-_FIRING_SHARED_TOKENS: tuple[tuple[str, str], ...] = (
-    (_FIRING_TEMPLATE, f'GameObject.FindWithTag("{firing_provider.HOST}")'),
-    (_FIRING_TEMPLATE, f"GetComponent<{firing_provider.CONTRACT}>()"),
-    ("src/micro/controller.py", "env.get_template(firing_provider.TEMPLATE)"),
-    ("templates/unity/scene.unity.j2", f"m_TagString: {firing_provider.HOST}"),
-    # The implementer must sit where the resolver looks: the scene puts
-    # exactly the player-target units on the Player-tagged object.
-    ("templates/unity/scene.unity.j2",
-     f'selectattr("target", "equalto", "{firing_provider.HOST_TARGET}")'),
-    ("src/atom_bindings.py", "== firing_provider.HOST_TARGET"),
-)
+
+
+def _shared_tokens(
+        contract: provider_contracts.ProviderContract) -> tuple[tuple[str, str], ...]:
+    """What every atom routed through ``contract`` shares: the resolver finds
+    the contract on its host, the micro emits it, and the implementer sits
+    there."""
+    template = _contract_template(contract)
+    return (
+        (template, f'GameObject.FindWithTag("{contract.host}")'),
+        (template, f"GetComponent<{contract.contract}>()"),
+        ("src/micro/controller.py", "env.get_template(contract.template)"),
+        ("templates/unity/scene.unity.j2", f"m_TagString: {contract.host}"),
+        # The implementer must sit where the resolver looks: the scene puts
+        # exactly the player-target units on the Player-tagged object.
+        ("templates/unity/scene.unity.j2",
+         f'selectattr("target", "equalto", "{contract.host_target}")'),
+        ("src/atom_bindings.py", "== contract.host_target"),
+    )
 
 
 def _method_body(lines: list[str], signature: str) -> list[str] | None:
@@ -300,21 +335,24 @@ def _method_body(lines: list[str], signature: str) -> list[str] | None:
     return None
 
 
-def _firing_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
-    """Prove ``atom`` and its player input reach one firing-provider gate.
+def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
+    """Prove ``atom`` and its player input reach one provider gate.
 
-    R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload and
-    CycleWeapon -> TryCycleWeapon the same way. Returns
-    ``(lifecycle_seam, missing_seam, provenance)``. Each
-    proof is read from live source: the lowered C#, the contract template, the
+    R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload,
+    CycleWeapon -> TryCycleWeapon and ThrowGrenade -> TryThrowGrenade the same
+    way. Returns ``(lifecycle_seam, missing_seam, provenance)``. Each proof is
+    read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
     shared only if its private routine is reached from exactly one call site,
     inside the gate. Any gap leaves the route without a seam, which validation
     rejects.
     """
-    proof = _FIRING_GATE_PROOFS[atom]
-    call = firing_provider.ATOM_CALLS[atom]
-    gate = firing_provider.ATOM_GATES[atom]
+    contract = provider_contracts.contract_for_atom(atom)
+    if contract is None:
+        raise OwnershipEvidenceError(f"{atom} is not routed through a provider contract")
+    proof = _GATE_PROOFS[atom]
+    call = contract.atom_calls[atom]
+    gate = contract.atom_gates[atom]
     gaps: list[str] = []
     provenance: list[str] = []
     handler = unity._SNIPPETS.get(atom)
@@ -322,7 +360,7 @@ def _firing_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
         gaps.append(f"the {atom} lowerer does not call {call}")
     for relative, token in (*proof.tokens,
                             (_CONTROLLER_TEMPLATE, proof.gate_signature),
-                            *_FIRING_SHARED_TOKENS):
+                            *_shared_tokens(contract)):
         reference = _optional_token_ref(relative, token)
         if reference is None:
             gaps.append(f"{relative} lacks {token!r}")
@@ -343,7 +381,7 @@ def _firing_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
         return None, "; ".join(gaps), provenance
     return (
         f"atom route coroutine -> {call} -> "
-        f"{firing_provider.HOST} {firing_provider.CONTRACT}.{gate}, "
+        f"{contract.host} {contract.contract}.{gate}, "
         f"the gate Update {proof.input_name} input also calls",
         None,
         provenance,
@@ -548,7 +586,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
         raise OwnershipEvidenceError("patrol descriptor no longer resolves MoveTo")
     if REGISTRY.get("controller") is not ControllerPipeline:
         raise OwnershipEvidenceError("controller registry no longer selects ControllerPipeline")
-    firing_owners = _firing_owner_candidates()
+    provider_owners = {contract.contract: _provider_owner_candidates(contract)
+                       for contract in provider_contracts.CONTRACTS}
 
     return [
         _connection(
@@ -644,38 +683,42 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             ],
             template_owner_preserved="ControllerPipeline",
         ),
-        # R3 (S5) Shoot and R4 (S6) Reload and CycleWeapon: each atom and
-        # its player input share one firing-provider gate.
-        *[_firing_connection(atom, baseline, firing_owners)
-          for atom in firing_provider.ATOM_CALLS],
+        # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon and ThrowGrenade:
+        # each atom and its player input share one provider gate.
+        *[_provider_connection(atom, contract, baseline,
+                               provider_owners[contract.contract])
+          for contract in provider_contracts.CONTRACTS
+          for atom in contract.atom_calls],
     ]
 
 
-def _firing_connection(atom: str, baseline: dict[str, Any],
-                       firing_owners: dict[str, str]) -> dict[str, Any]:
-    """The ``shared_firing_provider`` route of one provider-lowered atom."""
+def _provider_connection(atom: str, contract: provider_contracts.ProviderContract,
+                         baseline: dict[str, Any],
+                         owners: dict[str, str]) -> dict[str, Any]:
+    """The route of one provider-lowered atom, in its contract's mode
+    (``shared_firing_provider``, ``shared_grenade_provider``)."""
     from ..atom_bindings import runtime_provider
-    from ..micro.controller import provides_firing
+    from ..micro.controller import provides_contract
 
-    seam, gap, provenance = _firing_seam(atom)
+    seam, gap, provenance = _provider_seam(atom)
     debt = baseline["missing_lowerers"].get(f"unity:{atom}", {})
     return _connection(
         descriptor=f"unity:AtomDef:{atom}",
-        mode="shared_firing_provider",
+        mode=contract.mode,
         selection=_assignment_ref("src/atoms/controller.py", "CONTROLLER_ATOMS"),
         provider=(
             _source_ref(unity._SNIPPETS[atom])
             if atom in unity._SNIPPETS else None
         ),
-        owner_candidates=sorted(set(firing_owners.values())),
-        generated_host=firing_provider.HOST if seam else None,
+        owner_candidates=sorted(set(owners.values())),
+        generated_host=contract.host if seam else None,
         lifecycle_seam=seam,
         missing_seam=gap,
         provenance=[
             _token_ref("src/atoms/controller.py", f'name="{atom}"'),
             _source_ref(runtime_provider),
-            _source_ref(provides_firing),
-            *firing_owners,
+            _source_ref(provides_contract),
+            *owners,
             *provenance,
         ],
         next_slice=debt.get("next_slice"),

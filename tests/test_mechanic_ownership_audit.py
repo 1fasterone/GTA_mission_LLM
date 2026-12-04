@@ -261,23 +261,42 @@ def test_a_shoot_lowerer_that_bypasses_the_provider_loses_its_seam(monkeypatch):
 
 
 def test_a_second_firing_implementer_is_ambiguous_not_picked(monkeypatch):
+    from src import provider_contracts
     from src.atoms import ownership_audit
 
-    monkeypatch.setattr(ownership_audit, "_firing_owner_candidates", lambda: {
-        "templates/unity/micro/controller/Controller.cs.j2:28": "ControllerPipeline",
-        "templates/unity/micro/turret/Turret.cs.j2:9": "TurretPipeline",
-    })
-    shoot = _representative(build_report(), "unity:AtomDef:Shoot")
+    real = ownership_audit._provider_owner_candidates
+
+    def two_firing_implementers(contract):
+        if contract is not provider_contracts.FIRING:
+            return real(contract)
+        return {
+            "templates/unity/micro/controller/Controller.cs.j2:28": "ControllerPipeline",
+            "templates/unity/micro/turret/Turret.cs.j2:9": "TurretPipeline",
+        }
+
+    monkeypatch.setattr(ownership_audit, "_provider_owner_candidates", two_firing_implementers)
+    report = build_report()
+    shoot = _representative(report, "unity:AtomDef:Shoot")
     assert shoot["classification"] == AMBIGUOUS_OWNER
     assert shoot["owner_candidates"] == ["ControllerPipeline", "TurretPipeline"]
+    # The grenade contract's owner is counted on its own and stays single.
+    grenade = _representative(report, "unity:AtomDef:ThrowGrenade")
+    assert grenade["classification"] == CONNECTED_AND_OWNED
 
 
-def test_firing_owners_are_read_from_class_declarations_only():
-    from src.atoms.ownership_audit import _IMPLEMENTS_FIRING, _firing_owner_candidates
+def test_provider_owners_are_read_from_class_declarations_only():
+    from src import provider_contracts
+    from src.atoms.ownership_audit import _implements, _provider_owner_candidates
 
-    assert list(_firing_owner_candidates().values()) == ["ControllerPipeline"]
-    assert _IMPLEMENTS_FIRING.search(
+    for contract in provider_contracts.CONTRACTS:
+        assert list(_provider_owner_candidates(contract).values()) == ["ControllerPipeline"]
+    implements_firing = _implements("IFiringProvider")
+    assert implements_firing.search(
         'public class {{ s.name }} : MonoBehaviour{% if x %}, IFiringProvider{% endif %}')
-    assert _IMPLEMENTS_FIRING.search("public sealed class Turret : MonoBehaviour, IFiringProvider")
-    assert not _IMPLEMENTS_FIRING.search("public interface IFiringProvider")
-    assert not _IMPLEMENTS_FIRING.search("// A shooting controller implements IFiringProvider")
+    assert implements_firing.search("public sealed class Turret : MonoBehaviour, IFiringProvider")
+    assert not implements_firing.search("public interface IFiringProvider")
+    assert not implements_firing.search("// A shooting controller implements IFiringProvider")
+    # One contract's pattern does not match another's declaration.
+    assert not implements_firing.search("public class Thrower : MonoBehaviour, IGrenadeProvider")
+    assert _implements("IGrenadeProvider").search(
+        "public class Thrower : MonoBehaviour, IGrenadeProvider")

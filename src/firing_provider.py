@@ -31,6 +31,8 @@ HOST = "Player"
 # (`player_units`). A shooting controller on any other target implements the
 # contract where the resolver never looks, so it is not the implementer.
 HOST_TARGET = "player"
+# The controller ability whose section implements the contract.
+ABILITY = "shoot"
 # The call the Shoot lowerer emits; FiringProvider.cs declares it.
 RESOLVER_CALL = "FiringProviders.FirePlayer()"
 # The call the Reload lowerer emits; FiringProvider.cs declares it.

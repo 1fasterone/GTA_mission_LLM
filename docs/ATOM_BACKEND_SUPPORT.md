@@ -57,16 +57,17 @@ They are never presented as real Pipeline LLM output or actual scene bindings.
 
 | Backend | Executable lowerers | Descriptive gaps | Unsupported definitions | Dispatch-only helpers |
 | --- | ---: | ---: | ---: | ---: |
-| Unity | 74 | 22 | 0 | 0 |
+| Unity | 75 | 21 | 0 | 0 |
 | GTA5 | 26 | 0 | 70 | 0 |
 
 The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, Dash, Descend,
 Dodge, Grab, Interact, MeleeAttack, Nitro, OpenInventory, OpenMap, Pause, Pitch,
-PrimaryAttack, RollPlane, SecondaryAttack, Throttle, ThrowGrenade and UseItem,
-all baselined for S6. `fire` remains an alias of canonical `Shoot`, which R3
-lowered (see "Shared firing provider" below). R4 lowered `Reload`, the first S6
-behavior (see "Shared reload gate" below), and `CycleWeapon`, the second (see
-"Shared weapon-cycle gate" below).
+PrimaryAttack, RollPlane, SecondaryAttack, Throttle and UseItem, all baselined
+for S6. `fire` remains an alias of canonical `Shoot`, which R3 lowered (see
+"Shared firing provider" below). R4 lowered `Reload`, the first S6 behavior
+(see "Shared reload gate" below), `CycleWeapon`, the second (see "Shared
+weapon-cycle gate" below), and `ThrowGrenade`, the third and the first on its
+own contract (see "Shared grenade gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -239,7 +240,7 @@ flowchart LR
 | Implementer | `Controller.cs.j2` with the `shoot` ability (`provides_firing`) | `TryFire()` refuses in a fixed order (Reloading, EmptyMagazine, CoolingDown) and is the only caller of `TryShoot()`; only `TryShoot()` spends ammo or restarts cadence, and only after a round launched |
 | Fire input | `Update`: `if (fireDown) TryFire();` | The input no longer carries its own copy of the gate |
 | Lowerer | `src/atoms/backends/unity.py:_shoot` | Emits only `FiringProviders.FirePlayer()`; `NoProvider` is a logged error with its remedy, any other refusal a logged warning naming its `FireResult` |
-| Typed binding | `AtomBinding.runtime_provider` (`src/atom_bindings.py`) | Records `{contract, host, implementer}` from the lowered C#. The implementer must sit where the resolver looks: only a shooting controller on the `player` target (`firing_provider.HOST_TARGET`, the units `scene.unity.j2` puts on the Player) counts. With no implementer the build warns. When no composed micro emitted the contract either (`firing_contract_emitted`), `generate()` emits it alone in `Assets/Scripts`, so the atom compiles and refuses at runtime without a duplicate type |
+| Typed binding | `AtomBinding.runtime_provider` (`src/atom_bindings.py`) | Records `{contract, host, implementer}` from the lowered C#. The implementer must sit where the resolver looks: only a shooting controller on the `player` target (`firing_provider.HOST_TARGET`, the units `scene.unity.j2` puts on the Player) counts. With no implementer the build warns. When no composed micro emitted the contract either (`contract_emitted`, one check per contract since R4), `generate()` emits it alone in `Assets/Scripts`, so the atom compiles and refuses at runtime without a duplicate type |
 
 Decisions:
 
@@ -298,7 +299,7 @@ flowchart LR
 | Reload input | `Update`: `if (reloadDown) TryReload();` | The input no longer inlines its own checks |
 | Lowerer | `src/atoms/backends/unity.py:_reload` | Emits only `FiringProviders.ReloadPlayer()`; `NoProvider` is a logged error with its remedy, any other refusal a logged warning naming its `ReloadResult` |
 | Typed binding | `AtomBinding.runtime_provider` | The same `{contract, host, implementer}` record and no-implementer warning as `Shoot` (`_RUNTIME_CONTRACTS` is built from `ATOM_CALLS`) |
-| Ownership audit | `unity:AtomDef:Reload`, `shared_firing_provider` | Built by the same `_firing_connection` helper as `Shoot`. The seam requires the routine to be reached from exactly one call site, inside `TryReload()` |
+| Ownership audit | `unity:AtomDef:Reload`, `shared_firing_provider` | Built by the same `_provider_connection` helper as `Shoot`. The seam requires the routine to be reached from exactly one call site, inside `TryReload()` |
 
 Per-variant coverage. Twelve variants implement the provider: first_person,
 third_person, top_down, 2d_platformer, 2d_topdown, 2d_fighting,
@@ -367,7 +368,7 @@ flowchart LR
 | Weapon-cycle input | `Update`, with the `cycle_weapon` ability: `if (scroll > 0f) TryCycleWeapon(forward: true);` and `forward: false` for scroll down | Both input backends read one `scroll` value; neither switches on its own |
 | Lowerer | `src/atoms/backends/unity.py:_cycle_weapon` | Emits only `FiringProviders.CycleWeaponPlayer()` (the next weapon); `NoProvider` is a logged error with its remedy, any other refusal a logged warning naming its `CycleWeaponResult` |
 | Typed binding | `AtomBinding.runtime_provider` | The same `{contract, host, implementer}` record and no-implementer warning as `Shoot` and `Reload` |
-| Ownership audit | `unity:AtomDef:CycleWeapon`, `shared_firing_provider` | Built by the same `_firing_connection` helper. The seam requires both scroll lines to call the gate and `SwitchWeapon()` to be reached from exactly one call site, inside `TryCycleWeapon()` |
+| Ownership audit | `unity:AtomDef:CycleWeapon`, `shared_firing_provider` | Built by the same `_provider_connection` helper. The seam requires both scroll lines to call the gate and `SwitchWeapon()` to be reached from exactly one call site, inside `TryCycleWeapon()` |
 
 Per-variant coverage is the same split as `Reload`: the twelve firing variants
 render the gate, compile with Roslyn against the real Unity reference
@@ -413,9 +414,72 @@ round), forward and backward wrap, and Reloading through both paths, then
 SingleWeapon on the same variant's one-weapon reload shooter.
 
 Scope limit: the controller stays template-owned (`protected_template_owners`)
-until every S6 behavior is covered. The other 22 baselined controller atoms are
-still descriptive. Ammunition stays one shared magazine and reserve; per-weapon
-magazines would be a loadout change, not part of this gate.
+until every S6 behavior is covered. The remaining baselined controller atoms
+are still descriptive. Ammunition stays one shared magazine and reserve;
+per-weapon magazines would be a loadout change, not part of this gate.
+
+## Shared grenade gate (R4, S6)
+
+`ThrowGrenade` is the third S6 behavior and the first outside the firing
+provider. It and the controller's grenade input (G) reach one gate on a second
+contract, `IGrenadeProvider`, so the grenade count keeps one owner. Before R4
+the input spent a grenade and then returned when no `grenadePrefab` was
+assigned. No generator ever assigns one, so a generated game threw nothing.
+
+```mermaid
+flowchart LR
+  input[Controller.Update G input] --> gate
+  atom[ThrowGrenade atom in any route host] --> resolve[GrenadeProviders.ThrowPlayer]
+  resolve --> gate[IGrenadeProvider.TryThrowGrenade on the Player]
+  gate -->|NoGrenades| refuse[GrenadeResult, nothing changed]
+  gate --> launch[LaunchGrenade: assigned prefab, or BuildFallbackGrenade]
+  launch --> fuse[GrenadeFuse: after fuseTime, TakeDamage to every body in blastRadius]
+```
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Contract | `GrenadeProvider.cs.j2`; `src/grenade_provider.py` | `GrenadeResult` (Thrown, NoProvider, NoGrenades), `IGrenadeProvider.TryThrowGrenade()`, `GrenadesLeft`, `GrenadeProviders.ThrowPlayer()` on the Player resolver |
+| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE)`: the controller micro, atom bindings, the generator's contract-only copy and the ownership audit loop over it instead of naming a contract. Duplicate atoms, calls or contract names fail at import |
+| Implementer | `Controller.cs.j2` with the `throw_grenade` ability (`provides_contract`) | `TryThrowGrenade()` refuses NoGrenades, otherwise spends one and is the only caller of `LaunchGrenade()`. Only the gate decrements `_grenadesLeft` |
+| Fallback grenade | `BuildFallbackGrenade()`; `GrenadeFuse.cs.j2` | With no prefab, a 0.25 m sphere with a `GrenadeFuse`. 2D variants swap the 3D collider for a `CircleCollider2D` and launch with a `Rigidbody2D` along the facing. The grenade ignores the thrower's colliders. The fuse syncs transforms, queries 3D and 2D colliders, sends `TakeDamage` once per damage receiver (the nearest object with a `TakeDamage` method, the collider's own or an ancestor's, so a root behind several child colliders is struck once; never the thrower) and removes the grenade |
+| Grenade input | `Update`: `if (grenadeDown) TryThrowGrenade();` | Both input backends read G; the input does not check the count itself |
+| Lowerer | `src/atoms/backends/unity.py:_throw_grenade` | Emits only `GrenadeProviders.ThrowPlayer()`; `NoProvider` is a logged error with its remedy, `NoGrenades` a logged warning |
+| Typed binding | `AtomBinding.runtime_provider` | `{contract: IGrenadeProvider, host: Player, implementer}`. A shooting controller is not a grenade implementer: `ThrowGrenade` with a gun-only Player warns and gets a contract-only `GrenadeProvider.cs` |
+| Ownership audit | `unity:AtomDef:ThrowGrenade`, `shared_grenade_provider` | Built by the same `_provider_connection` helper as the firing atoms, with its owner read from template classes implementing `IGrenadeProvider`. The seam also requires the fallback grenade and the fuse's `Detonate()` |
+
+Per-variant coverage is the firing split again: the twelve variants that render
+`Controller.cs.j2` keep `throw_grenade`. The vehicles and pointer prune it, and
+multi_mode renders another template. For those five the atom has no
+implementer: a build warning and a contract-only copy, so it compiles and
+refuses at runtime.
+
+Decisions:
+
+- **A second contract, not a fourth firing gate.** Grenades are not part of the
+  `shoot` section. A grenade-only controller must not need a gun, and a
+  gun-only controller must not implement a grenade gate. Each contract follows
+  the ability whose section owns its state.
+- **ThrowGrenade takes no parameters.** `max_grenades` would be a second count
+  and `throw_force` could only be ignored. A saved schema that passes them is
+  named per build (`ignored_args`), never rewritten.
+- **The fallback grenade is template-only.** Its fuse time (2 s), blast radius
+  (4 m) and damage (60) are serialized controller fields, not schema fields. An
+  assigned prefab is thrown as-is and gets no fuse.
+- **`throwForce` became `grenadeThrowForce`.** The throw ability declares its
+  own `throwForce`; a controller with both abilities declared it twice (CS0102).
+
+Evidence: `tests/test_throw_grenade_provider.py` (88 tests: variant split,
+per-variant gate and fallback, the fuse, both input backends, the CS0102
+regression, both contracts on one controller, the registry, lowerer, binding,
+generation with and without an implementer, a gun-only Player, an entity route,
+replay and drift, the ownership seam and its mutations, per-variant Roslyn
+compiles), and the Play Mode acceptance. `GrenadeProviderPlayModeTests` runs
+every variant's grenade-only thrower through the lowered atom, hosted by the
+generated `DepotBehavior` (`entities[Depot].atoms` = `[ThrowGrenade, Despawn
+self]`), and through the gate. The atom's grenade is launched, detonates, deals
+60 damage to a probe beside it and none to one far away. Two gate throws spend
+the rest, then NoGrenades is refused through both paths with no grenade built.
+The no-provider case covers no Player and a gun-only Player.
 
 ## Ownership and reachability
 
@@ -443,7 +507,8 @@ magazines would be a loadout change, not part of this gate.
   Controller (including pointer/multi_mode), board, rules and projectile gameplay
   remain template-owned. ModelPipeline is an asset pipeline, not a gameplay
   provider. R3 and R4 add no owner: `Shoot`, `Reload` and `CycleWeapon` reach
-  the controller's own firing-provider gates (`shared_firing_provider`), and
+  the controller's own firing-provider gates (`shared_firing_provider`),
+  `ThrowGrenade` its grenade-provider gate (`shared_grenade_provider`), and
   movement, physics and avatar ownership are unchanged.
 
 ## Migration queue and compatibility
@@ -459,7 +524,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
-| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon` in every firing variant; 22 controller atoms remain, one behavior per PR, with per-variant advancing tests |
+| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, and `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, in every variant that implements each; 21 controller atoms remain, one behavior per PR, with per-variant advancing tests |
 | S7–S8 | Migrate legal board operations and rules progression through one owner |
 
 The audit does not alter schemas, atom names, aliases, emitted C#, GUIDs or scene

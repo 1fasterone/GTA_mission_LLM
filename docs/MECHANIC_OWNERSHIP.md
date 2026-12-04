@@ -69,7 +69,7 @@ fails validation too: every representative route has a provider.
 - Unity `Reload` lowers to `FiringProviders.ReloadPlayer()`, which calls
   `IFiringProvider.TryReload` on the Player: the same gate the controller's
   `Update` reload input calls (R4, S6). Its route is built by the same
-  `_firing_connection` helper as `Shoot` and is `connected_and_owned` by
+  `_provider_connection` helper as `Shoot` and is `connected_and_owned` by
   `ControllerPipeline`. The seam also requires `ReloadRoutine()` to be reached
   from exactly one call site, inside `TryReload()`: an auto-reload that starts
   the routine elsewhere, or a gate that no longer starts it, loses the seam.
@@ -79,6 +79,16 @@ fails validation too: every representative route has a provider.
   Same helper, same owner. Its seam requires both scroll lines to call the gate
   and `SwitchWeapon()` to be reached from exactly one call site, inside
   `TryCycleWeapon()`: an input that switches directly loses the seam.
+- Unity `ThrowGrenade` lowers to `GrenadeProviders.ThrowPlayer()`, which calls
+  `IGrenadeProvider.TryThrowGrenade` on the Player: the same gate the
+  controller's `Update` grenade (G) input calls (R4, S6). It is the first route
+  on a second contract (`src/provider_contracts.py`), so its mode is
+  `shared_grenade_provider` and its owner is read from the template classes
+  that implement `IGrenadeProvider`, counted apart from the firing contract's.
+  Same helper, same owner (`ControllerPipeline`). Its seam requires the input
+  to call the gate, `LaunchGrenade()` to be reached from exactly one call site
+  inside `TryThrowGrenade()`, and the fallback grenade and its fuse to exist:
+  without them an unassigned prefab throws nothing.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

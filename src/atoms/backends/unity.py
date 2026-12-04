@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ... import firing_provider
+from ... import firing_provider, grenade_provider
 
 
 def _v3(args: dict, x: str = "x", y: str = "y", z: str = "z") -> str:
@@ -496,6 +496,22 @@ def _cycle_weapon(args: dict) -> str:
         "compose a controller with the shoot ability\");\n"
         "else if (_cycle != CycleWeaponResult.Switched)\n"
         "    Debug.LogWarning(\"[atom.CycleWeapon] the firing provider refused the weapon switch: \" + _cycle);"
+    )
+
+
+def _throw_grenade(args: dict) -> str:
+    # R4 (S6): ThrowGrenade owns no grenade state. It asks the Player's one
+    # grenade provider (IGrenadeProvider.TryThrowGrenade,
+    # src/grenade_provider.py), the same gate the controller's G key calls, so
+    # the grenade count has one owner. A refusal changes no state and is
+    # reported by its GrenadeResult, never swallowed.
+    return (
+        f"var _grenade = {grenade_provider.THROW_CALL};\n"
+        "if (_grenade == GrenadeResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.ThrowGrenade] no IGrenadeProvider on the Player: "
+        "compose a controller with the throw_grenade ability\");\n"
+        "else if (_grenade != GrenadeResult.Thrown)\n"
+        "    Debug.LogWarning(\"[atom.ThrowGrenade] the grenade provider refused the throw: \" + _grenade);"
     )
 
 
@@ -1192,6 +1208,7 @@ _SNIPPETS: dict[str, Any] = {
     "Shoot":              _shoot,
     "Reload":             _reload,
     "CycleWeapon":        _cycle_weapon,
+    "ThrowGrenade":       _throw_grenade,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,
