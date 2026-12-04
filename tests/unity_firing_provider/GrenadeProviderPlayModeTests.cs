@@ -89,6 +89,25 @@ public sealed class GrenadeProviderPlayModeTests
         return probe.AddComponent<GrenadeDamageProbe>();
     }
 
+    /// <summary>A body whose TakeDamage sits on its root and whose two trigger
+    /// colliders sit on children, as a rigged model's often do. The blast must
+    /// reach the root, and only once.</summary>
+    private GrenadeDamageProbe MakeRig(string name, bool twoD, Vector3 position)
+    {
+        var root = new GameObject(name);
+        _spawned.Add(root);
+        root.transform.position = position;
+        foreach (float side in new[] { -0.2f, 0.2f })
+        {
+            var part = new GameObject(name + "Part");
+            part.transform.SetParent(root.transform, false);
+            part.transform.localPosition = new Vector3(side, 0f, 0f);
+            if (twoD) part.AddComponent<BoxCollider2D>().isTrigger = true;
+            else part.AddComponent<BoxCollider>().isTrigger = true;
+        }
+        return root.AddComponent<GrenadeDamageProbe>();
+    }
+
     /// <summary>Runs the lowered ThrowGrenade atom through its real host: the
     /// generated DepotBehavior runs entities[Depot].atoms ([ThrowGrenade,
     /// Despawn self]) once from Start, as EntitySpawner's AddComponent would,
@@ -146,6 +165,11 @@ public sealed class GrenadeProviderPlayModeTests
         near.follow = grenade.transform;
         near.offset = Vector3.up;
         GrenadeDamageProbe far = MakeProbe("FarProbe", twoD, thrownFrom + new Vector3(500f, 500f, 0f));
+        // A third rides below it with its colliders on children and its
+        // TakeDamage on the root.
+        GrenadeDamageProbe rig = MakeRig("RigProbe", twoD, thrownFrom + Vector3.down);
+        rig.follow = grenade.transform;
+        rig.offset = Vector3.down;
 
         Vector3 last = thrownFrom;
         float deadline = Time.realtimeSinceStartup + FuseTime + 3f;
@@ -161,6 +185,9 @@ public sealed class GrenadeProviderPlayModeTests
             "The blast did not damage what stood beside it in " + throwerClass + ".");
         Assert.AreEqual(1, near.hits, "The blast struck one object more than once.");
         Assert.AreEqual(0f, far.received, "The blast reached past its radius.");
+        Assert.AreEqual(GrenadeDamage, rig.received, 0.001f,
+            "The blast did not reach the root behind two child colliders in " + throwerClass + ".");
+        Assert.AreEqual(1, rig.hits, "The blast struck one body once per collider.");
 
         // The input's gate throws the last two, then refuses; so does the atom,
         // and a refused throw builds no grenade.
@@ -177,6 +204,7 @@ public sealed class GrenadeProviderPlayModeTests
         Assert.Greater(Time.frameCount, startFrame, "Play Mode frames did not advance.");
         Debug.Log("GRENADE_PROVIDER_VARIANT_PASS thrower=" + throwerClass
                   + " results=Thrown,NoGrenades damage=" + near.received
+                  + " rigDamage=" + rig.received
                   + " frameAdvance=" + (Time.frameCount - startFrame));
     }
 

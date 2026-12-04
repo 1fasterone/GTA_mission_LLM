@@ -363,7 +363,7 @@
         "templates/unity/micro/controller/Controller.cs.j2:2078",
         "templates/unity/micro/controller/Controller.cs.j2:2099",
         "templates/unity/micro/controller/Controller.cs.j2:30",
-        "templates/unity/micro/controller/GrenadeFuse.cs.j2:32",
+        "templates/unity/micro/controller/GrenadeFuse.cs.j2:43",
         "templates/unity/micro/controller/GrenadeProvider.cs.j2:23",
         "templates/unity/micro/controller/GrenadeProvider.cs.j2:34",
         "templates/unity/micro/controller/GrenadeProvider.cs.j2:35",

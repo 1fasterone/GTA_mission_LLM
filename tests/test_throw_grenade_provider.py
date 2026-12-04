@@ -198,10 +198,11 @@ def test_the_fuse_damages_every_body_in_range_once_except_the_thrower():
         "Destroy(gameObject);")]
     assert order == sorted(order)
     strike = _method(fuse, "private void Strike(GameObject target, HashSet<GameObject> struck)")
-    assert "target.transform.IsChildOf(thrower.transform)" in strike
-    assert "if (!struck.Add(target)) return;" in strike
+    assert "receiver.transform.IsChildOf(thrower.transform)" in strike
+    assert "thrower.transform.IsChildOf(receiver.transform)" in strike
+    assert "if (!struck.Add(receiver)) return;" in strike
     # The same message Health.TakeDamage(float) answers.
-    assert ('target.SendMessage("TakeDamage", damage, '
+    assert ('receiver.SendMessage("TakeDamage", damage, '
             'SendMessageOptions.DontRequireReceiver);') in strike
     assert "public void TakeDamage(float amount)" in (
         REPO_ROOT / "templates/unity/micro/health/Health.cs.j2").read_text(encoding="utf-8")
@@ -742,3 +743,32 @@ def test_play_mode_acceptance_names_every_grenade_variant():
     assert "GRENADE_PROVIDER_VARIANT_PASS thrower=$thrower " in runner
     assert '"GRENADE_PROVIDER_NO_PROVIDER_PASS"' in runner
     assert "$grenadeShooters.Count + 1" in runner
+
+
+def test_the_blast_reaches_each_colliders_nearest_damage_receiver_once():
+    """Review fix (#324): a body whose colliders sit on children and whose
+    TakeDamage sits on its root takes the blast on the root, once however many
+    of its colliders are in range. The fuse resolves that receiver itself: a
+    SendMessageUpwards per collider would reach the root once per collider."""
+    fuse = (REPO_ROOT / "templates/unity/micro/controller" / grenade_provider.FUSE_TEMPLATE
+            ).read_text(encoding="utf-8")
+    strike = _method(fuse, "private void Strike(GameObject target, HashSet<GameObject> struck)")
+    order = [strike.index(token) for token in (
+        "GameObject receiver = DamageReceiver(target);",
+        "if (receiver == null) return;",
+        "if (!struck.Add(receiver)) return;",
+        'receiver.SendMessage("TakeDamage"')]
+    assert order == sorted(order)
+    assert "SendMessageUpwards(" not in fuse
+    receiver = _method(fuse, "private static GameObject DamageReceiver(GameObject target)")
+    assert "for (Transform node = target.transform; node != null; node = node.parent)" in receiver
+    receives = _method(fuse, "private static bool ReceivesDamage(System.Type type)")
+    # Found by name, as SendMessage finds it, including a base class's private one.
+    assert 'method.Name == "TakeDamage"' in receives
+    assert "System.Reflection.BindingFlags.DeclaredOnly" in receives
+    assert "current = current.BaseType" in receives
+    # The Play Mode case: a rig whose two child colliders are both in the blast.
+    test = (REPO_ROOT / "tests/unity_firing_provider/GrenadeProviderPlayModeTests.cs"
+            ).read_text(encoding="utf-8")
+    assert "private GrenadeDamageProbe MakeRig(string name, bool twoD, Vector3 position)" in test
+    assert "Assert.AreEqual(1, rig.hits," in test
