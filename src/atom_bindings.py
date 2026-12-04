@@ -29,7 +29,7 @@ from typing import Literal, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import firing_provider
+from . import provider_contracts
 from .atoms import ATOM_REGISTRY, get_atom
 from .atoms.base import AtomInvocation
 from .atoms.behavior_map import (TRIGGER_DEATH, TRIGGER_PLAYER_CONTACT, TRIGGER_SPAWN,
@@ -144,12 +144,13 @@ class RuntimeProvider(BaseModel):
 # Each contract a lowered snippet can resolve, keyed by the one call that
 # resolves it. Read from the exact C# generation emits, like host_members.
 _RUNTIME_CONTRACTS: dict[str, tuple[str, str]] = {
-    call: (firing_provider.CONTRACT, firing_provider.HOST)
-    for call in firing_provider.ATOM_CALLS.values()
+    call: (contract.contract, contract.host)
+    for contract in provider_contracts.CONTRACTS
+    for call in contract.atom_calls.values()
 }
 # What makes a build implement each contract, named when none does.
 _CONTRACT_REMEDY: dict[str, str] = {
-    firing_provider.CONTRACT: firing_provider.REMEDY,
+    contract.contract: contract.remedy for contract in provider_contracts.CONTRACTS
 }
 
 
@@ -310,48 +311,52 @@ def spawner_2d_skip_reason(schema: UnitySchema, entity: EntitySpec,
     return None
 
 
-def _firing_controllers(composed_units: Optional[list]) -> list:
-    """Composed controllers whose rendered class implements IFiringProvider.
+def _contract_controllers(contract: provider_contracts.ProviderContract,
+                          composed_units: Optional[list]) -> list:
+    """Composed controllers whose rendered class implements ``contract``.
 
     Read after ``default_fix`` (``ComposedUnit.abilities`` is the survived
     list), through the same predicate the controller micro emits the contract
     with, so the record and the emitted files agree.
     """
-    from .micro.controller import provides_firing
+    from .micro.controller import provides_contract
 
     return [unit for unit in composed_units or []
             if getattr(unit, "kind", "") == "controller"
-            and provides_firing(list(getattr(unit, "abilities", []) or []),
-                                str(getattr(unit, "variant", "")))]
+            and provides_contract(contract,
+                                  list(getattr(unit, "abilities", []) or []),
+                                  str(getattr(unit, "variant", "")))]
 
 
 def contract_implementers_for(composed_units: Optional[list] = None) -> dict[str, str]:
     """The composed class that implements each runtime contract on its host (R3, S5).
 
-    A class implements the contract for the lowered C# only where that C#
-    looks: ``FiringProviders.FirePlayer()``, ``ReloadPlayer()`` and
-    ``CycleWeaponPlayer()`` resolve the object tagged Player, which hosts
-    exactly the units on the ``player`` target. A shooting controller on
-    another target is not the implementer, so the build warns instead of
-    recording a provider ``Shoot``, ``Reload`` or ``CycleWeapon`` can never
-    reach. The compose graph places at most one player controller per
-    project.
+    A class implements a contract for the lowered C# only where that C#
+    looks. Every resolver call (``FiringProviders.FirePlayer()``,
+    ``GrenadeProviders.ThrowPlayer()`` and the rest of
+    ``src/provider_contracts.py``) resolves the object tagged Player, which
+    hosts exactly the units on the ``player`` target. A controller on another
+    target is not the implementer, so the build warns instead of recording a
+    provider the atom can never reach. The compose graph places at most one
+    player controller per project.
     """
     implementers: dict[str, str] = {}
-    for unit in _firing_controllers(composed_units):
-        if getattr(unit, "target", "") == firing_provider.HOST_TARGET:
-            implementers.setdefault(firing_provider.CONTRACT, unit.class_name)
+    for contract in provider_contracts.CONTRACTS:
+        for unit in _contract_controllers(contract, composed_units):
+            if getattr(unit, "target", "") == contract.host_target:
+                implementers.setdefault(contract.contract, unit.class_name)
     return implementers
 
 
-def firing_contract_emitted(composed_units: Optional[list] = None) -> bool:
-    """True when a composed controller micro already emits FiringProvider.cs.
+def contract_emitted(contract: provider_contracts.ProviderContract,
+                     composed_units: Optional[list] = None) -> bool:
+    """True when a composed controller micro already emits ``contract.script``.
 
     Independent of the target: the micro writes the contract beside any
     implementing class, so a second, contract-only copy would be a duplicate
     type (CS0101) even when that class sits off the Player.
     """
-    return bool(_firing_controllers(composed_units))
+    return bool(_contract_controllers(contract, composed_units))
 
 
 def derive_atom_bindings(

@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from .. import firing_provider
+from .. import grenade_provider, provider_contracts
 from ..micro_pipeline import to_pascal
 from .unity_base import UnityMicroPipeline
 from .code_fields import (
@@ -159,17 +159,27 @@ def controller_template(variant: str) -> str:
     return "Controller.cs.j2"
 
 
+def provides_contract(contract: "provider_contracts.ProviderContract",
+                      abilities: "list[str]", variant: str) -> bool:
+    """True when the rendered controller class implements ``contract``.
+
+    Each runtime provider contract (src/provider_contracts.py) follows the
+    controller ability whose section owns its state: Controller.cs.j2 renders
+    that section, gated on the ability, and implements the contract there. The
+    other templates render no such section, so the ability there provides
+    nothing.
+    """
+    return contract.ability in abilities and controller_template(variant) == "Controller.cs.j2"
+
+
 def provides_firing(abilities: "list[str]", variant: str) -> bool:
     """True when the rendered controller class implements IFiringProvider.
 
-    The one firing provider (R3, S5; R4, S6; src/firing_provider.py):
-    Controller.cs.j2 renders the shooting section, gated on the "shoot"
-    ability, and implements the contract there; the Shoot atom fires, the
-    Reload atom reloads and the CycleWeapon atom switches weapon through it.
-    The other templates render no firing code, so a "shoot" ability there
-    provides nothing.
+    The one firing provider (R3, S5; R4, S6; src/firing_provider.py), gated on
+    the "shoot" ability: the Shoot atom fires, the Reload atom reloads and the
+    CycleWeapon atom switches weapon through it.
     """
-    return "shoot" in abilities and controller_template(variant) == "Controller.cs.j2"
+    return provides_contract(provider_contracts.FIRING, abilities, variant)
 
 
 def _clamp_ability_list(v: object) -> list[str]:
@@ -723,6 +733,8 @@ class ControllerPipeline(UnityMicroPipeline):
         "_lastfiretime", "_currentammo", "_isreloading", "_isaiming",
         "adsfovmultiplier", "adsspeedmultiplier", "_weaponindex",
         "_grenadesLeft", "maxgrenades", "throwforce",
+        "grenadethrowforce", "grenadeprefab", "grenadefusetime",
+        "grenadeblastradius", "grenadedamage", "grenadesleft",
         "_meleeCooldown",
         "weapons", "weaponnames", "weapondamage", "weaponfirerate",
         "weaponmagazinesize", "weaponreloadtime", "weaponrange",
@@ -1037,14 +1049,26 @@ class ControllerPipeline(UnityMicroPipeline):
             )
             count += 1
 
-        if provides_firing(schema.abilities, variant):
-            # The contract the class implements and the Shoot, Reload and
-            # CycleWeapon atoms reach it through. The generator emits a
+        for contract in provider_contracts.CONTRACTS:
+            if not provides_contract(contract, schema.abilities, variant):
+                continue
+            # Each contract the class implements, which its atoms reach it
+            # through (IFiringProvider: Shoot, Reload, CycleWeapon;
+            # IGrenadeProvider: ThrowGrenade). The generator emits a
             # contract-only copy instead when such an atom is lowered and no
             # composed controller provides it.
-            (scripts_dir / firing_provider.SCRIPT).write_text(
-                env.get_template(firing_provider.TEMPLATE).render(
+            (scripts_dir / contract.script).write_text(
+                env.get_template(contract.template).render(
                     emitter="Unity Micro Pipeline"),
+                encoding="utf-8",
+            )
+            count += 1
+
+        if provides_contract(provider_contracts.GRENADE, schema.abilities, variant):
+            # The fuse the generated fallback grenade carries. Unparametrized,
+            # like ThrownObject: one player controller per project, one copy.
+            (scripts_dir / grenade_provider.FUSE_SCRIPT).write_text(
+                env.get_template(grenade_provider.FUSE_TEMPLATE).render(),
                 encoding="utf-8",
             )
             count += 1

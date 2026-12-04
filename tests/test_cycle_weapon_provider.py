@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from src import firing_provider
+from src import firing_provider, provider_contracts
 from src.atom_bindings import BINDINGS_KEY, bind_atom, contract_implementers_for
 from src.atoms import get_atom
 from src.atoms.backends import unity
@@ -429,12 +429,13 @@ def test_a_cycle_lowerer_that_bypasses_the_provider_loses_its_seam(monkeypatch):
 
 
 def _audit_root(tmp_path: Path, mutate) -> Path:
-    """A copy of every file the firing proof reads, with the controller mutated."""
+    """A copy of every file the provider proofs read, with the controller mutated."""
     from src.atoms import ownership_audit
 
-    read = {relative for proof in ownership_audit._FIRING_GATE_PROOFS.values()
+    read = {relative for proof in ownership_audit._GATE_PROOFS.values()
             for relative, _ in proof.tokens}
-    read |= {relative for relative, _ in ownership_audit._FIRING_SHARED_TOKENS}
+    read |= {relative for contract in provider_contracts.CONTRACTS
+             for relative, _ in ownership_audit._shared_tokens(contract)}
     for relative in sorted(read):
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -454,14 +455,14 @@ def test_an_input_that_switches_past_the_gate_loses_the_seam(tmp_path, monkeypat
         return text.replace(line, "        if (scroll > 0f) SwitchWeapon(1);\n")
 
     monkeypatch.setattr(ownership_audit, "ROOT", _audit_root(tmp_path, direct_switch))
-    seam, gap, _ = ownership_audit._firing_seam("CycleWeapon")
+    seam, gap, _ = ownership_audit._provider_seam("CycleWeapon")
     assert seam is None
     assert gap is not None
     assert "lacks 'if (scroll > 0f) TryCycleWeapon(forward: true);'" in gap
     assert "reaches SwitchWeapon( from 2 call sites; only TryCycleWeapon() may" in gap
     # The shot and reload gates are untouched by that mutation.
-    assert ownership_audit._firing_seam("Shoot")[1] is None
-    assert ownership_audit._firing_seam("Reload")[1] is None
+    assert ownership_audit._provider_seam("Shoot")[1] is None
+    assert ownership_audit._provider_seam("Reload")[1] is None
 
 
 def test_a_switch_called_outside_its_gate_loses_the_seam(tmp_path, monkeypatch):
@@ -478,7 +479,7 @@ def test_a_switch_called_outside_its_gate_loses_the_seam(tmp_path, monkeypatch):
                             "        if (scroll != 0f) SwitchWeapon(1);\n")
 
     monkeypatch.setattr(ownership_audit, "ROOT", _audit_root(tmp_path, moved_call))
-    gap = ownership_audit._firing_seam("CycleWeapon")[1]
+    gap = ownership_audit._provider_seam("CycleWeapon")[1]
     assert gap is not None and "from 1 call sites; only TryCycleWeapon() may" in gap
 
 
@@ -505,7 +506,7 @@ def test_the_committed_inventories_carry_the_cycle_weapon_route():
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 22
+    assert len(remaining) == 21
 
 
 # ── Roslyn against the real Unity reference assemblies, per variant ───────────

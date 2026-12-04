@@ -254,18 +254,22 @@ CONTROLLER_ATOMS: list[AtomDef] = [
         engines=["unity"],
         params=[],
     ),
+    # R4 (S6): ThrowGrenade throws one of the Player's grenades through its
+    # grenade provider (IGrenadeProvider.TryThrowGrenade,
+    # src/grenade_provider.py), the same gate the G key calls. The controller
+    # owns the grenade count and the throw force, so the atom takes no params:
+    # a max_grenades here would be a second count, and a throw_force could only
+    # be ignored.
     AtomDef(
         name="ThrowGrenade",
         category="controller",
-        description="Lob a grenade prefab from the player's position (G).",
+        description=("Throw one of the Player's grenades through its grenade provider "
+                     "(the same gate as G); a refusal names its reason."),
         duration="instant",
         side_effects=["projectile", "vfx"],
         aliases=["throw_grenade", "grenade", "frag", "lob"],
         engines=["unity"],
-        params=[
-            AtomParam(name="throw_force",  type="float", default=15.0, description="Launch speed in m/s"),
-            AtomParam(name="max_grenades", type="int",   default=3,    description="Max grenade count"),
-        ],
+        params=[],
     ),
     AtomDef(
         name="MeleeAttack",

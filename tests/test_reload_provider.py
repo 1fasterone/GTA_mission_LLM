@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src import firing_provider
+from src import firing_provider, provider_contracts
 from src.atom_bindings import BINDINGS_KEY, bind_atom, contract_implementers_for
 from src.atoms import get_atom
 from src.atoms.backends import unity
@@ -345,12 +345,13 @@ def test_a_reload_lowerer_that_bypasses_the_provider_loses_its_seam(monkeypatch)
 
 
 def _audit_root(tmp_path: Path, mutate) -> Path:
-    """A copy of every file the firing proof reads, with the controller mutated."""
+    """A copy of every file the provider proofs read, with the controller mutated."""
     from src.atoms import ownership_audit
 
-    read = {relative for proof in ownership_audit._FIRING_GATE_PROOFS.values()
+    read = {relative for proof in ownership_audit._GATE_PROOFS.values()
             for relative, _ in proof.tokens}
-    read |= {relative for relative, _ in ownership_audit._FIRING_SHARED_TOKENS}
+    read |= {relative for contract in provider_contracts.CONTRACTS
+             for relative, _ in ownership_audit._shared_tokens(contract)}
     for relative in sorted(read):
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -370,11 +371,11 @@ def test_an_auto_reload_that_skips_the_gate_loses_the_seam(tmp_path, monkeypatch
         return text.replace(line, line + "        if (_currentAmmo == 0) StartCoroutine(ReloadRoutine());\n")
 
     monkeypatch.setattr(ownership_audit, "ROOT", _audit_root(tmp_path, auto_reload))
-    seam, gap, _ = ownership_audit._firing_seam("Reload")
+    seam, gap, _ = ownership_audit._provider_seam("Reload")
     assert seam is None
     assert gap is not None and "reaches ReloadRoutine() from 2 call sites; only TryReload() may" in gap
     # The shot gate is untouched by that mutation.
-    assert ownership_audit._firing_seam("Shoot")[1] is None
+    assert ownership_audit._provider_seam("Shoot")[1] is None
 
 
 def test_a_routine_called_outside_its_gate_loses_the_seam(tmp_path, monkeypatch):
@@ -390,7 +391,7 @@ def test_a_routine_called_outside_its_gate_loses_the_seam(tmp_path, monkeypatch)
                             "        if (reloadDown) StartCoroutine(ReloadRoutine());\n")
 
     monkeypatch.setattr(ownership_audit, "ROOT", _audit_root(tmp_path, moved_call))
-    gap = ownership_audit._firing_seam("Reload")[1]
+    gap = ownership_audit._provider_seam("Reload")[1]
     assert gap is not None and "from 1 call sites; only TryReload() may" in gap
 
 

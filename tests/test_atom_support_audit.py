@@ -67,9 +67,9 @@ def test_new_unregistered_handler_cannot_hide(monkeypatch):
 
 
 def test_closed_gap_must_ratchet_the_debt(monkeypatch):
-    # Synthetic mutation, not a ThrowGrenade implementation or accepted new vocabulary.
-    monkeypatch.setitem(unity._SNIPPETS, "ThrowGrenade", lambda _: "AuditOnly();")
-    assert "stale missing_lowerers baseline (ratchet/update required): unity:ThrowGrenade" in validate_inventory(
+    # Synthetic mutation, not a MeleeAttack implementation or accepted new vocabulary.
+    monkeypatch.setitem(unity._SNIPPETS, "MeleeAttack", lambda _: "AuditOnly();")
+    assert "stale missing_lowerers baseline (ratchet/update required): unity:MeleeAttack" in validate_inventory(
         build_inventory(), _baseline())
 
 

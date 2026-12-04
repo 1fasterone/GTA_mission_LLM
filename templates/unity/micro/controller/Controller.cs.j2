@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -183,9 +183,16 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% endif %}
 {% if "throw_grenade" in s.abilities %}
     [Header("Grenades")]
-    [SerializeField] private int         maxGrenades  = 3;
-    [SerializeField] private float       throwForce   = 15f;
-    [SerializeField] private GameObject  grenadePrefab = null;
+    [SerializeField] private int         maxGrenades        = 3;
+    // Named apart from the throw ability's throwForce: a controller with both
+    // abilities declares both fields.
+    [SerializeField] private float       grenadeThrowForce  = 15f;
+    [Tooltip("Thrown as-is when assigned. Left empty, the controller builds a "
+           + "small sphere carrying a GrenadeFuse with the three values below.")]
+    [SerializeField] private GameObject  grenadePrefab      = null;
+    [SerializeField] private float       grenadeFuseTime    = 2f;
+    [SerializeField] private float       grenadeBlastRadius = 4f;
+    [SerializeField] private float       grenadeDamage      = 60f;
 {% endif %}
 {% if "melee_attack" in s.abilities %}
     [Header("Weapon Melee")]
@@ -529,6 +536,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     /// isn't topped up directly. Wired from an inventory's RestoreAmmo item
     /// effect when both are composed (see GameContext.cs.j2).</summary>
     public void AddAmmo(int amount) => _reserveAmmo += Mathf.Max(0, amount);
+{% endif %}
+{% if "throw_grenade" in s.abilities %}
+    public int  GrenadesLeft => _grenadesLeft;
 {% endif %}
 
     // ═══ AWAKE ═══════════════════════════════════════════════════════════════
@@ -1131,7 +1141,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% else %}
         bool grenadeDown = Input.GetKeyDown(KeyCode.G);
 {% endif %}
-        if (grenadeDown && _grenadesLeft > 0) ThrowGrenade();
+        // Grenade input asks the same gate the ThrowGrenade atom does
+        // (IGrenadeProvider).
+        if (grenadeDown) TryThrowGrenade();
 {% endif %}
 {% if "melee_attack" in s.abilities %}
         if (_meleeCooldown > 0f) _meleeCooldown -= Time.deltaTime;
@@ -2060,16 +2072,73 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     }
 {% endif %}
 {% if "throw_grenade" in s.abilities %}
-    private void ThrowGrenade()
+    /// <summary>The one grenade gate (IGrenadeProvider). Grenade input and the
+    /// ThrowGrenade atom both call it; nothing else calls LaunchGrenade(). A
+    /// refused throw changes no state and names its reason.</summary>
+    public GrenadeResult TryThrowGrenade()
     {
+        if (_grenadesLeft <= 0) return GrenadeResult.NoGrenades;
         _grenadesLeft--;
-        if (grenadePrefab == null) return;
-        var g = Instantiate(grenadePrefab,
-            transform.position + transform.forward * 0.5f + Vector3.up * 1f,
-            transform.rotation);
-        var rb = g.GetComponent<Rigidbody>() ?? g.AddComponent<Rigidbody>();
-        rb.AddForce((transform.forward * 0.8f + Vector3.up * 0.4f).normalized * throwForce,
+        LaunchGrenade();
+        return GrenadeResult.Thrown;
+    }
+
+    /// <summary>Throws one grenade: the assigned prefab, or a generated grenade
+    /// whose GrenadeFuse damages everything in range. Only TryThrowGrenade()
+    /// calls it, after spending the grenade.</summary>
+    private void LaunchGrenade()
+    {
+{% if variant.startswith("2d_") %}
+        float facing = {{ "_facing" if variant == "2d_fighting" else "1f" }};
+        Vector3 origin = transform.position + new Vector3(facing * 0.6f, 0.6f, 0f);
+{% else %}
+        Vector3 origin = transform.position + transform.forward * 0.6f + Vector3.up * 1f;
+{% endif %}
+        GameObject grenade = grenadePrefab != null
+            ? Instantiate(grenadePrefab, origin, transform.rotation)
+            : BuildFallbackGrenade(origin);
+{% if variant.startswith("2d_") %}
+        var rb2d = grenade.GetComponent<Rigidbody2D>();
+        if (rb2d == null) rb2d = grenade.AddComponent<Rigidbody2D>();
+        rb2d.bodyType = RigidbodyType2D.Dynamic;
+        var grenadeCollider2d = grenade.GetComponent<Collider2D>();
+        if (grenadeCollider2d != null)
+            foreach (var own in GetComponentsInChildren<Collider2D>())
+                Physics2D.IgnoreCollision(grenadeCollider2d, own);
+        rb2d.AddForce(new Vector2(facing, 0.4f).normalized * grenadeThrowForce,
+                      ForceMode2D.Impulse);
+{% else %}
+        var rb = grenade.GetComponent<Rigidbody>();
+        if (rb == null) rb = grenade.AddComponent<Rigidbody>();
+        rb.isKinematic = false;
+        var grenadeCollider = grenade.GetComponent<Collider>();
+        if (grenadeCollider != null)
+            foreach (var own in GetComponentsInChildren<Collider>())
+                Physics.IgnoreCollision(grenadeCollider, own);
+        rb.AddForce((transform.forward * 0.8f + Vector3.up * 0.4f).normalized * grenadeThrowForce,
                     ForceMode.Impulse);
+{% endif %}
+    }
+
+    /// <summary>The grenade thrown when no grenadePrefab is assigned: a small
+    /// sphere with a {{ "2D" if variant.startswith("2d_") else "3D" }} collider and a GrenadeFuse.</summary>
+    private GameObject BuildFallbackGrenade(Vector3 origin)
+    {
+        GameObject grenade = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        grenade.name = "Grenade";
+        grenade.transform.position = origin;
+        grenade.transform.localScale = Vector3.one * 0.25f;
+{% if variant.startswith("2d_") %}
+        // A 2D body refuses to share its object with a 3D collider.
+        DestroyImmediate(grenade.GetComponent<Collider>());
+        grenade.AddComponent<CircleCollider2D>();
+{% endif %}
+        var fuse = grenade.AddComponent<GrenadeFuse>();
+        fuse.thrower     = gameObject;
+        fuse.fuseTime    = grenadeFuseTime;
+        fuse.blastRadius = grenadeBlastRadius;
+        fuse.damage      = grenadeDamage;
+        return grenade;
     }
 {% endif %}
 {% if "melee_attack" in s.abilities %}

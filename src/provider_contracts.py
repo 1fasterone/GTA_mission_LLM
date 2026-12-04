@@ -1,0 +1,100 @@
+"""Every runtime provider contract a controller gate implements and an atom resolves.
+
+R3 (S5) introduced one contract, ``IFiringProvider``; R4 (S6) adds
+``IGrenadeProvider``. Each contract follows the controller ability whose
+section owns its state, and each atom lowered through a contract emits exactly
+one resolver call that reaches exactly one gate. The consumers loop over
+``CONTRACTS`` instead of naming a contract:
+
+- ``src/micro/controller.py`` emits each contract a composed controller
+  implements (``provides_contract``);
+- ``src/atom_bindings.py`` reads each resolver call back out of the lowered C#
+  and names the implementer, or the remedy when there is none;
+- ``src/unity_generator.py`` emits a contract-only copy for a lowered atom that
+  needs a contract no composed micro emitted;
+- ``src/atoms/ownership_audit.py`` proves each atom's gate from source.
+
+The names themselves live in one small module per contract
+(``src/firing_provider.py``, ``src/grenade_provider.py``), which import nothing.
+"""
+from __future__ import annotations
+
+from typing import Mapping, NamedTuple, Optional
+
+from . import firing_provider, grenade_provider
+
+
+class ProviderContract(NamedTuple):
+    """One runtime contract: what implements it and what reaches it."""
+
+    contract: str
+    # The scene object (tag) the resolver looks on, and the composed-unit
+    # target scene.unity.j2 attaches to that object.
+    host: str
+    host_target: str
+    # The controller ability whose section implements the contract.
+    ability: str
+    # atom -> the one resolver call its lowerer emits / the gate it reaches.
+    atom_calls: Mapping[str, str]
+    atom_gates: Mapping[str, str]
+    # The contract template, relative to the controller micro's folder and to
+    # templates/unity, and the script it is emitted as.
+    template: str
+    project_template: str
+    script: str
+    remedy: str
+    # The ownership audit's mode for each atom route through this contract.
+    mode: str
+
+
+FIRING = ProviderContract(
+    contract=firing_provider.CONTRACT,
+    host=firing_provider.HOST,
+    host_target=firing_provider.HOST_TARGET,
+    ability=firing_provider.ABILITY,
+    atom_calls=firing_provider.ATOM_CALLS,
+    atom_gates=firing_provider.ATOM_GATES,
+    template=firing_provider.TEMPLATE,
+    project_template=firing_provider.PROJECT_TEMPLATE,
+    script=firing_provider.SCRIPT,
+    remedy=firing_provider.REMEDY,
+    mode="shared_firing_provider",
+)
+GRENADE = ProviderContract(
+    contract=grenade_provider.CONTRACT,
+    host=grenade_provider.HOST,
+    host_target=grenade_provider.HOST_TARGET,
+    ability=grenade_provider.ABILITY,
+    atom_calls=grenade_provider.ATOM_CALLS,
+    atom_gates=grenade_provider.ATOM_GATES,
+    template=grenade_provider.TEMPLATE,
+    project_template=grenade_provider.PROJECT_TEMPLATE,
+    script=grenade_provider.SCRIPT,
+    remedy=grenade_provider.REMEDY,
+    mode="shared_grenade_provider",
+)
+CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE)
+
+
+def contract_for_atom(atom: str) -> Optional[ProviderContract]:
+    """The contract ``atom`` is lowered through, or None."""
+    return next((contract for contract in CONTRACTS if atom in contract.atom_calls), None)
+
+
+def _check_unique() -> None:
+    # One owner per contract name, atom and resolver call: a duplicate would let
+    # a lowered snippet resolve two contracts, or an atom reach two gates.
+    contracts = [contract.contract for contract in CONTRACTS]
+    atoms = [atom for contract in CONTRACTS for atom in contract.atom_calls]
+    calls = [call for contract in CONTRACTS for call in contract.atom_calls.values()]
+    for kind, names in (("contract", contracts), ("atom", atoms), ("resolver call", calls)):
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            raise ValueError(f"provider contracts: duplicate {kind} {duplicates}")
+    for contract in CONTRACTS:
+        if set(contract.atom_calls) != set(contract.atom_gates):
+            raise ValueError(f"provider contracts: {contract.contract} names calls and "
+                             "gates for different atoms")
+
+
+_check_unique()
