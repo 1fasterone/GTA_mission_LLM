@@ -121,13 +121,19 @@ class AuthoredSourceChecker:
 
     def __init__(self, *, composer: Any, subsystems: Sequence[Any],
                  component_api: ComponentApi, references: Sequence[Path],
-                 schema: Any = None, template_dir: str | Path = "templates/unity"):
+                 schema: Any = None, template_dir: str | Path = "templates/unity",
+                 rejections: Mapping[str, Any] | None = None):
         self.composer = composer
         self.subsystems = list(subsystems)
         self.component_api = component_api
         self.references = tuple(references)
         self.schema = schema
         self.template_dir = str(template_dir)
+        # The authored-rejection record (unity_authored_reject) the shipped
+        # scripts render under. None renders every custom-script fragment
+        # verbatim, as the Step 3.5 correction oracle must; a record left in a
+        # saved schema's meta never leaks into this compilation.
+        self.rejections: Mapping[str, Any] | None = rejections
         if getattr(composer, "component_api", None) is None:
             composer.component_api = component_api
         self._baseline_check: CandidateCheck | None = None
@@ -176,6 +182,13 @@ class AuthoredSourceChecker:
         from .unity_compose import drop_owned_scripts
         from .unity_pipeline import inject_boilerplate_scripts
         project = schema.model_copy(deep=True)
+        meta = dict(getattr(project, "meta", None) or {})
+        final = dict(meta.get("component_api_final") or {})
+        final.pop("authored_rejections", None)
+        if self.rejections is not None:
+            final["authored_rejections"] = dict(self.rejections)
+        meta["component_api_final"] = final
+        project.meta = meta
         inject_boilerplate_scripts(project)
         project.scripts = drop_owned_scripts(project.scripts, self._plan())
         return project
@@ -229,16 +242,19 @@ class AuthoredSourceChecker:
                                 references=self.references)
         return introduced_findings(base_check, check, [f"scripts/{script.name}.cs"])
 
-    def project_scripts(self, authored_micro_sources: Mapping[str, str]) -> CandidateCheck:
+    def project_scripts(self, authored_micro_sources: Mapping[str, str], *,
+                        extra: Mapping[str, str] | None = None) -> CandidateCheck:
         """Compile every Assets/Scripts file as it will ship, beside the
         AUTHORED micros, so a script calling an authored public method binds
         exactly as in the generated project. The structured diagnostics that
-        replaced the generator's collaborator erasers."""
+        replaced the generator's collaborator erasers. `extra` adds sources
+        that ship nowhere (the rejection pass's namespace probe)."""
         if self.schema is None:
             raise ValueError("[authored-check] script checks need the project schema")
         overlay = {path: source for path, source in authored_micro_sources.items()
                    if self.component_api.sources.get(path) != source}
         overlay.update(self._project_sources(self.schema))
+        overlay.update(extra or {})
         return check_candidate(self.component_api, overlay, references=self.references)
 
 
@@ -268,17 +284,36 @@ def final_component_record(composer: Any, subsystems: Sequence[Any],
     Shared by the pipeline and `unity-validate` replay so both prove the final
     selected declarations, and judge the final authored source, identically.
     Never raises: an unavailable SDK or profile is recorded, not hidden.
+
+    First it binds the authored-fragment rejection plan
+    (`unity_authored_reject.screen_authored_fragments`): fragments Roslyn
+    proves unable to compile, or unable to bind against the Unity reference
+    profile, are not rendered from here on, and the record keeps each one,
+    original text included, under `authored_rejections`. The authored checks
+    below therefore judge the source that actually ships.
     """
+    from .unity_authored_reject import screen_authored_fragments
     from .unity_component_api import check_authored_components, extract_components
     warnings: list[str] = []
     references, profile = resolve_references(config)
     if not references:
         warnings.append(f"{profile['error']} — final authored source is checked "
                         "SDK-only, so every Unity name stays an unverified error")
+    final_component_api = None
+    failure: Exception | None = None
     try:
         final_component_api = extract_components(composer, subsystems)
         # HUD seams in plan()/emit() read setter availability from this.
         composer.component_api = final_component_api
+    except Exception as exc:  # noqa: BLE001 - recorded below as an unavailable gate
+        failure = exc
+    rejections = screen_authored_fragments(composer, subsystems, schema=schema,
+                                           component_api=final_component_api,
+                                           references=references, binding_check=True)
+    warnings.extend(rejections.warnings())
+    try:
+        if failure is not None:
+            raise failure
         authored_check = check_authored_components(composer, subsystems,
                                                    references=references)
     except Exception as exc:  # noqa: BLE001 - record an unavailable required gate
@@ -286,7 +321,9 @@ def final_component_record(composer: Any, subsystems: Sequence[Any],
                         f"({type(exc).__name__}: {exc}); this build is not "
                         "component-API accepted")
         return ({"status": "unavailable", "error": f"{type(exc).__name__}: {exc}",
-                 "reference_profile": profile}, warnings)
+                 "reference_profile": profile,
+                 "authored_rejections": rejections.record()}, warnings)
+    assert final_component_api is not None
     scope = ("SDK binding with Unity reference profile; Unity Editor execution unverified"
              if references else
              "SDK core runtime only (no Unity references); Unity Editor execution unverified")
@@ -301,6 +338,7 @@ def final_component_record(composer: Any, subsystems: Sequence[Any],
             "diagnostics": authored_check.errors,
             "scope": scope,
         },
+        "authored_rejections": rejections.record(),
     }
     if authored_check.errors:
         warnings.append("final authored component source has "
@@ -314,7 +352,8 @@ def final_component_record(composer: Any, subsystems: Sequence[Any],
             authored_micros, _selection = render_authored_sources(composer, subsystems)
             checker = AuthoredSourceChecker(composer=composer, subsystems=subsystems,
                                             component_api=final_component_api,
-                                            references=references, schema=schema)
+                                            references=references, schema=schema,
+                                            rejections=rejections.record())
             script_check = checker.project_scripts(authored_micros)
             # Only the custom scripts' OWN files: template-rendered scripts and
             # the context files are in the compilation so references bind, but

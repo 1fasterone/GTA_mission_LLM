@@ -293,6 +293,11 @@ class MicroComposer:
         # with `bind_component_contract` before plan()/emit().
         self.component_api: Any = None
         self._warned_no_contract = False
+        # The content-addressed plan of authored Step 3.5 fragments Roslyn
+        # proved unable to compile (unity_authored_reject.RejectionPlan).
+        # None renders every authored fragment verbatim. Bound by
+        # unity_authored_check.final_component_record, never by Step 3.5.
+        self.authored_rejections: Any = None
 
     def bind_component_contract(self, subsystems: list[Subsystem]):
         """Extract the selected contract for `subsystems` and keep it.
@@ -323,9 +328,13 @@ class MicroComposer:
         return sorted({str(m.get("name")) for m in members
                        if m.get("kind") == "method" and m.get("accessibility") == "public"})
 
-    def _resolve(self, sub: Subsystem):
+    def _resolve(self, sub: Subsystem, *, structural: dict[str, list] | None = None):
         """Build the micro pipeline + fixed schema + class name + GUID for a
-        subsystem, without writing anything. Pure — drives both plan() and emit()."""
+        subsystem, without writing anything. Pure — drives both plan() and emit().
+
+        `structural`, when given, receives the declarations default_fix added
+        per declaration channel. The restore appends them AFTER the authored
+        entries, so they are the tail of `extra_fields`/`extra_methods`."""
         if sub.kind not in REGISTRY:
             raise ValueError(f"unknown subsystem kind: {sub.kind!r}")
         pipeline_cls = REGISTRY[sub.kind]
@@ -391,6 +400,9 @@ class MicroComposer:
                 if (getattr(item, "name", None) or getattr(item, "signature", None))
                 not in original_ids
             ]
+        if structural is not None:
+            structural.update({key: list(items)
+                               for key, items in structural_declarations.items()})
         for key, value in authored.items():
             if isinstance(value, list):
                 setattr(schema, key, [])
@@ -431,6 +443,15 @@ class MicroComposer:
         if all(hasattr(schema, key) for key in extension_keys):
             reserved = set(getattr(pipeline, "_RESERVED_FIELD_NAMES", ()))
             apply_extensions_safe_block(schema, reserved=reserved)
+        # The one exception to the verbatim restore: a fragment Roslyn proved
+        # unable to compile (src/unity_authored_reject.py) is not rendered.
+        # Bound only by final_component_record, so the Step 3.5 correction
+        # oracle (its own composer, no plan) still judges the raw fragments.
+        if self.authored_rejections is not None:
+            self.authored_rejections.apply(
+                sub, variant, schema,
+                structural_counts={key: len(items)
+                                   for key, items in structural_declarations.items()})
         # attach_class: the scene-attachable MonoBehaviour (≠ schema.name when a
         # micro's primary file is a ScriptableObject, e.g. the audio bank).
         class_name = pipeline.attach_class(schema)

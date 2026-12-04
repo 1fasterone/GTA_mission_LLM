@@ -1,0 +1,596 @@
+"""Authored Step 3.5 fragments proven unable to compile are rejected, not shipped.
+
+Engineer-authored fixtures (labeled test data), never pipeline output. Each
+fixture reproduces one failure SHAPE the live `neon` batch (20 runs of
+prompts/neon_fugitive.txt at 7f4e745) shipped to the Unity Editor or to the C#
+syntax gate. The fragments are written by hand here to match those shapes; none
+is copied from a run's schema:
+
+- a `using` naming no namespace (CS0234/CS0138: `Unity.TextMeshPro`,
+  `UnityEngine.AudioMixer`, `UnityEngine.AudioSource`);
+- a member the template already declares (CS0102/CS0111: an authored method
+  named like the inventory's `OnItemUsed` event, the spawner's
+  `ResolveSpawnPosition()`, the AI's `_velocity` field);
+- a body that does not parse (CS1513 on a lone `{`, CS1022 on a stray `}`,
+  CS1002 on a missing `;`, CS1513 on an unclosed `update_extra`).
+
+The Roslyn-backed tests need the pinned .NET SDK and skip without it;
+REQUIRE_COMPONENT_API=1 turns that skip into a failure.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+
+import pytest
+
+from src.unity_authored_reject import (RejectionPlan, fragment_content,
+                                       screen_authored_fragments)
+from src.unity_compose import MicroComposer, Subsystem
+
+
+@pytest.fixture
+def roslyn():
+    if shutil.which("dotnet") is None:
+        if os.environ.get("REQUIRE_COMPONENT_API") == "1":
+            pytest.fail("required pinned SDK unavailable")
+        pytest.skip("authored rejection needs the pinned SDK extractor")
+
+
+def _screen(*subsystems: Subsystem) -> tuple[MicroComposer, RejectionPlan]:
+    composer = MicroComposer("RejectFixture")
+    plan = screen_authored_fragments(composer, list(subsystems))
+    return composer, plan
+
+
+def _rejected(plan: RejectionPlan) -> list[tuple[str, str, str, str]]:
+    return [(r["subsystem"]["kind"], r["channel"], r["member"], r["reason"])
+            for r in plan.record()["rejections"]]
+
+
+def _shipped(composer: MicroComposer, sub: Subsystem):
+    _pipeline, schema, _variant, _class, _guid = composer._resolve(sub)
+    return schema
+
+
+# ── rule 1: usings (no SDK needed) ────────────────────────────────────────────
+
+def test_unknown_usings_are_rejected_and_known_ones_ship():
+    hud = Subsystem(kind="hud", name="GameHud", options={
+        "extra_usings": ["UnityEngine.UI", "Unity.TextMeshPro"]})
+    transition = Subsystem(kind="transition", name="SceneTransition", options={
+        "extra_usings": ["UnityEngine.AudioSource", "UnityEngine.ParticleSystem"]})
+    composer, plan = _screen(hud, transition)
+    assert _rejected(plan) == [
+        ("hud", "extra_usings", "", "unknown_namespace"),
+        ("transition", "extra_usings", "", "unknown_namespace"),
+        ("transition", "extra_usings", "", "unknown_namespace"),
+    ]
+    assert "Unity.TextMeshPro" not in _shipped(composer, hud).extra_usings
+    assert "UnityEngine.UI" in _shipped(composer, hud).extra_usings
+    assert _shipped(composer, transition).extra_usings == []
+    originals = [r["original"] for r in plan.record()["rejections"]]
+    assert originals == ["Unity.TextMeshPro", "UnityEngine.AudioSource",
+                         "UnityEngine.ParticleSystem"]
+
+
+def test_heal_restores_the_mixer_namespace_a_rejected_using_named():
+    from src.micro.code_fields import CodeField, heal_missing_usings
+
+    class _Schema:
+        extra_usings: list[str] = []
+        extra_fields = [CodeField(name="_group", type="AudioMixerGroup", default="null")]
+        awake_extra = update_extra = fixed_update_extra = ""
+        extra_methods: list = []
+
+    schema = _Schema()
+    schema.extra_usings = []
+    heal_missing_usings(schema, template_usings={"UnityEngine"})
+    assert "UnityEngine.Audio" in schema.extra_usings
+
+
+def test_without_the_sdk_only_usings_are_judged_and_the_gap_is_named(monkeypatch):
+    monkeypatch.setattr("src.unity_component_api.shutil.which", lambda _name: None)
+    spawner = Subsystem(kind="spawner", name="EnemySpawner", options={
+        "extra_usings": ["UnityEngine.AudioMixer"],
+        "extra_methods": [{"signature": "private Vector3 ResolveSpawnPosition()",
+                           "body": "return Vector3.zero;"}]})
+    composer, plan = _screen(spawner)
+    assert _rejected(plan) == [("spawner", "extra_usings", "", "unknown_namespace")]
+    record = plan.record()
+    assert record["status"] == "partial"
+    assert record["unverified"] and "Unity Editor gate" in record["unverified"][0]
+    assert len(_shipped(composer, spawner).extra_methods) == 1
+
+
+# ── rule 2: members the template already declares ────────────────────────────
+
+def test_method_named_like_a_template_event_is_rejected(roslyn):
+    inventory = Subsystem(kind="inventory", name="PlayerInventory", options={
+        "extra_methods": [
+            {"signature": "private void OnItemUsed(PlayerInventoryItemDefinition item)",
+             "body": "OnItemUsed?.Invoke(item);"},
+            {"signature": "private int CountCharges()", "body": "return 3;"}]})
+    composer, plan = _screen(inventory)
+    assert _rejected(plan) == [("inventory", "extra_methods", "OnItemUsed",
+                                "duplicate_member")]
+    detail = plan.record()["rejections"][0]["detail"]
+    assert "event" in detail and "CS0102" in detail
+    shipped = [m.signature for m in _shipped(composer, inventory).extra_methods]
+    assert shipped == ["private int CountCharges()"]
+
+
+def test_same_signature_is_rejected_and_an_overload_ships(roslyn):
+    spawner = Subsystem(kind="spawner", name="EnemySpawner", options={
+        "extra_methods": [
+            {"signature": "private Vector3 ResolveSpawnPosition()",
+             "body": "return Vector3.zero;"},
+            {"signature": "private Vector3 ResolveSpawnPosition(int lane)",
+             "body": "return Vector3.right * lane;"}]})
+    composer, plan = _screen(spawner)
+    assert _rejected(plan) == [("spawner", "extra_methods", "ResolveSpawnPosition",
+                                "duplicate_member")]
+    shipped = [m.signature for m in _shipped(composer, spawner).extra_methods]
+    assert shipped == ["private Vector3 ResolveSpawnPosition(int lane)"]
+
+
+def test_field_named_like_a_template_field_is_rejected(roslyn):
+    """Only the variant that really declares `_velocity` (the boids) collides:
+    the host's members come from Roslyn, not from a hand-kept name list."""
+    fields = [{"name": "_velocity", "type": "Vector3"},
+              {"name": "_neonGlow", "type": "float", "default": "1f"}]
+    swarm = Subsystem(kind="ai", variant="flying_swarm", name="EnemyAI",
+                      options={"extra_fields": fields})
+    composer, plan = _screen(swarm)
+    assert _rejected(plan) == [("ai", "extra_fields", "_velocity", "duplicate_member")]
+    assert [f.name for f in _shipped(composer, swarm).extra_fields] == ["_neonGlow"]
+    patrol = Subsystem(kind="ai", name="EnemyAI",
+                       options={"extra_fields": [dict(f) for f in fields]})
+    composer, plan = _screen(patrol)
+    assert _rejected(plan) == []
+    assert [f.name for f in _shipped(composer, patrol).extra_fields] == [
+        "_velocity", "_neonGlow"]
+
+
+def test_authored_duplicates_keep_the_first_copy(roslyn):
+    method = {"signature": "private void Pulse()", "body": "Debug.Log(1);"}
+    health = Subsystem(kind="health", name="PlayerHealth", options={
+        "extra_methods": [method, dict(method), {"signature": "private void Pulse()",
+                                                 "body": "Debug.Log(2);"}]})
+    composer, plan = _screen(health)
+    assert [r[3] for r in _rejected(plan)] == ["duplicate_member", "duplicate_member"]
+    assert [r["index"] for r in plan.record()["rejections"]] == [1, 2]
+    shipped = _shipped(composer, health).extra_methods
+    assert [(m.signature, m.body) for m in shipped] == [("private void Pulse()",
+                                                         "Debug.Log(1);")]
+
+
+def test_member_named_like_its_class_is_rejected(roslyn):
+    health = Subsystem(kind="health", name="PlayerHealth", options={
+        "extra_fields": [{"name": "PlayerHealth", "type": "int"}]})
+    _composer, plan = _screen(health)
+    assert _rejected(plan) == [("health", "extra_fields", "PlayerHealth",
+                                "duplicate_member")]
+    assert "CS0542" in plan.record()["rejections"][0]["detail"]
+
+
+# ── rule 3: fragments that do not parse ──────────────────────────────────────
+
+@pytest.mark.parametrize(("kind", "name", "options", "channel", "code"), [
+    # A lone `{` body: three controller methods in one live run (CS1513).
+    ("controller", "PlayerController",
+     {"extra_methods": [{"signature": "private float GetRainIntensity()", "body": "{"}]},
+     "extra_methods", "CS1513"),
+    # An update_extra whose `if` block never closes (CS1513).
+    ("camera", "PlayerCamera",
+     {"update_extra": "if (_shake > 0f) { _shake -= Time.deltaTime;"},
+     "update_extra", "CS1513"),
+    # A body with one closing brace too many (CS1022).
+    ("inventory", "PlayerInventory",
+     {"extra_methods": [{"signature": "private void Top(int amount)",
+                         "body": "if (amount > 0) { amount--; }\n}"}]},
+     "extra_methods", "CS1022"),
+    # A `;` swallowed into the string literal (CS1002).
+    ("hud", "GameHud",
+     {"extra_methods": [{"signature": "private string Label(int done, int total)",
+                         "body": "return done + \"/\" + total + \";\""}]},
+     "extra_methods", "CS1002"),
+])
+def test_a_fragment_that_does_not_parse_is_rejected(roslyn, kind, name, options,
+                                                    channel, code):
+    sub = Subsystem(kind=kind, name=name, options=options)
+    composer, plan = _screen(sub)
+    rejected = plan.record()["rejections"]
+    assert [(r["channel"], r["reason"]) for r in rejected] == [(channel, "syntax")]
+    assert code in rejected[0]["detail"]
+    shipped = getattr(_shipped(composer, sub), channel)
+    assert not shipped
+
+
+def test_a_body_that_spills_out_of_its_slot_is_rejected(roslyn):
+    camera = Subsystem(kind="camera", name="PlayerCamera", options={
+        "update_extra": "_tilt = 0f; } private void Hijack() { _tilt = 1f;",
+        "extra_fields": [{"name": "_tilt", "type": "float"}]})
+    composer, plan = _screen(camera)
+    assert _rejected(plan) == [("camera", "update_extra", "", "escapes_slot")]
+    assert "Hijack" in plan.record()["rejections"][0]["detail"]
+    assert _shipped(composer, camera).update_extra == ""
+
+
+def test_a_caller_of_a_rejected_method_is_rejected_too(roslyn):
+    controller = Subsystem(kind="controller", name="PlayerController", options={
+        "extra_methods": [
+            {"signature": "private void SwitchDistrictAudio(string district)", "body": "{"},
+            {"signature": "private void Arrive()",
+             "body": "SwitchDistrictAudio(\"docks\");"},
+            {"signature": "private void Quiet()",
+             "body": "var SwitchDistrictAudio = 1; Debug.Log(SwitchDistrictAudio);"}],
+        "update_extra": "if (Input.anyKeyDown) this.SwitchDistrictAudio(\"market\");"})
+    composer, plan = _screen(controller)
+    assert _rejected(plan) == [
+        ("controller", "extra_methods", "SwitchDistrictAudio", "syntax"),
+        ("controller", "extra_methods", "Arrive", "references_rejected"),
+        ("controller", "update_extra", "", "references_rejected"),
+    ]
+    shipped = _shipped(composer, controller)
+    assert [m.signature for m in shipped.extra_methods] == ["private void Quiet()"]
+    assert shipped.update_extra == ""
+
+
+# ── the plan's contract with compose ──────────────────────────────────────────
+
+def _all_shapes() -> list[Subsystem]:
+    return [
+        Subsystem(kind="hud", name="GameHud", options={
+            "extra_usings": ["Unity.TextMeshPro"],
+            "extra_methods": [{"signature": "private string Label(int done)",
+                               "body": "return done + \";\""}]}),
+        Subsystem(kind="inventory", name="PlayerInventory", options={
+            "extra_methods": [
+                {"signature": "private void OnItemUsed(PlayerInventoryItemDefinition item)",
+                 "body": "OnItemUsed?.Invoke(item);"}]}),
+        Subsystem(kind="spawner", name="EnemySpawner", options={
+            "extra_methods": [{"signature": "private Vector3 ResolveSpawnPosition()",
+                               "body": "return Vector3.zero;"}]}),
+        Subsystem(kind="ai", variant="flying_swarm", name="EnemyAI", options={
+            "extra_fields": [{"name": "_velocity", "type": "Vector3"}]}),
+        Subsystem(kind="camera", name="PlayerCamera", options={
+            "update_extra": "if (_shake > 0f) { _shake -= Time.deltaTime;"}),
+    ]
+
+
+def test_options_keep_the_verbatim_text_and_the_record_keeps_the_original(roslyn):
+    subs = _all_shapes()
+    before = [json.dumps(s.options, sort_keys=True) for s in subs]
+    composer, plan = _screen(*subs)
+    assert [json.dumps(s.options, sort_keys=True) for s in subs] == before
+    composer.plan(subs)
+    assert [json.dumps(s.options, sort_keys=True) for s in subs] == before
+    record = plan.record()
+    assert record["format"] == "authored-rejections/v1"
+    assert record["status"] == "applied"
+    originals = {(r["subsystem"]["kind"], r["channel"]): r["original"]
+                 for r in record["rejections"]}
+    assert originals[("camera", "update_extra")] == subs[4].options["update_extra"]
+    assert originals[("ai", "extra_fields")]["name"] == "_velocity"
+
+
+def test_shipped_sources_declare_and_parse_cleanly_after_the_plan(roslyn):
+    """Roslyn's own declaration check (the S1 contract gate raises on parse
+    errors and on CS0102/CS0111) accepts the authored render once the plan is
+    bound, and refuses the same render without it."""
+    from src.unity_component_api import (ComponentApiError, extract_sources,
+                                         render_authored_sources)
+    subs = _all_shapes()
+    raw, _ = render_authored_sources(MicroComposer("RejectFixture"), subs)
+    with pytest.raises(ComponentApiError):
+        extract_sources(raw)
+    composer, _plan = _screen(*subs)
+    shipped, _ = render_authored_sources(composer, subs)
+    extract_sources(shipped)
+
+
+def test_a_composer_without_a_plan_renders_every_fragment(roslyn):
+    """The Step 3.5 correction oracle builds its own composer: the Pipeline
+    LLM must still be shown the raw fragment and the error it causes."""
+    spawner = Subsystem(kind="spawner", name="EnemySpawner", options={
+        "extra_methods": [{"signature": "private Vector3 ResolveSpawnPosition()",
+                           "body": "return Vector3.zero;"}]})
+    _screen(spawner)
+    oracle = MicroComposer("RejectFixture")
+    assert oracle.authored_rejections is None
+    assert len(_shipped(oracle, spawner).extra_methods) == 1
+
+
+def test_structural_declarations_are_never_judged(roslyn):
+    """default_fix appends the default transitions' condition fields after
+    the authored ones. They are not authored, and the authored field that
+    shares one's name replaces it rather than colliding with it."""
+    fsm = Subsystem(kind="statemachine", variant="enemy_fsm", name="EnemyBrain",
+                    options={"extra_fields": [{"name": "_seesPlayer", "type": "bool"},
+                                              {"name": "_rage", "type": "float"}]})
+    composer, plan = _screen(fsm)
+    assert _rejected(plan) == []
+    names = [f.name for f in _shipped(composer, fsm).extra_fields]
+    assert names.count("_seesPlayer") == 1
+    assert {"_rage", "attackRange", "_distToPlayer"} <= set(names)
+
+
+def test_screening_is_deterministic(roslyn):
+    first = _screen(*_all_shapes())[1].record()
+    second = _screen(*_all_shapes())[1].record()
+    assert first == second
+
+
+def test_final_record_carries_the_rejections_and_warns(roslyn, monkeypatch):
+    """`final_component_record` binds the plan for every compose path (live
+    `unity-create` and the `unity-validate --compose` replay)."""
+    from src.unity_authored_check import final_component_record
+    monkeypatch.setattr("src.unity_authored_check.resolve_references",
+                        lambda _config: ((), {"status": "unavailable",
+                                              "error": "no editor in this test"}))
+    subs = _all_shapes()
+    composer = MicroComposer("RejectFixture")
+    record, warnings = final_component_record(composer, subs, {}, None)
+    assert composer.authored_rejections is not None
+    rejections = record["authored_rejections"]["rejections"]
+    assert len(rejections) == 6
+    assert any("proven unable to compile" in w for w in warnings)
+
+
+def test_plan_apply_leaves_the_structural_tail_alone():
+    from src.micro.code_fields import CodeField
+
+    class _Schema:
+        extra_fields = [CodeField(name="_rage", type="float"),
+                        CodeField(name="_rage", type="float")]
+
+    sub = Subsystem(kind="statemachine", name="EnemyBrain")
+    key = ("statemachine", "EnemyBrain", "systems", "enemy_fsm")
+    from src.unity_authored_reject import Rejection
+    content = fragment_content(_Schema.extra_fields[0])
+    plan = RejectionPlan([Rejection(key, "extra_fields", 0, 0, content, "_rage",
+                                    "duplicate_member", "fixture")], status="applied")
+    schema = _Schema()
+    plan.apply(sub, "enemy_fsm", schema, structural_counts={"extra_fields": 1})
+    assert [f.name for f in schema.extra_fields] == ["_rage"]
+    schema = _Schema()
+    schema.extra_fields = [CodeField(name="_rage", type="float")]
+    plan.apply(sub, "enemy_fsm", schema, structural_counts={"extra_fields": 1})
+    assert [f.name for f in schema.extra_fields] == ["_rage"]
+
+
+# ── rule 4: binding errors against the Unity reference profile ────────────────
+# Engineer-authored shapes of the neon run-12 Editor errors that only binding
+# reveals: a member a Unity type lacks (CS1061 MainModule.colorOverLifetime), an
+# operator the operands do not support (CS0019 string > float), a local that
+# shadows an enclosing one (CS0136), a static member the composed class lacks
+# (CS0117 PlayerController.Instance), and a caller of a rejected member.
+
+def _unity_references():
+    from pathlib import Path
+
+    import yaml
+
+    from src.unity_authored_check import resolve_references
+    if shutil.which("dotnet") is None:
+        if os.environ.get("REQUIRE_COMPONENT_API") == "1":
+            pytest.fail("required pinned SDK unavailable")
+        pytest.skip("rule 4 needs the pinned SDK")
+    root = Path(__file__).resolve().parents[1]
+    local = root / "config.yaml"
+    config = yaml.safe_load((local if local.is_file() else root / "config.example.yaml")
+                            .read_text(encoding="utf-8")) or {}
+    paths, evidence = resolve_references(config)
+    if not paths:
+        if os.environ.get("REQUIRE_UNITY_REFERENCES") == "1":
+            pytest.fail(evidence["error"])
+        pytest.skip(evidence["error"])
+    return config
+
+
+def _binding_fixture():
+    from src.unity_schema import UnitySchema, UnityScript
+    subs = [
+        Subsystem(kind="health", variant="simple", target="player", name="PlayerHealth",
+                  options={
+                      "extra_methods": [
+                          {"signature": "public void Flash()",
+                           "body": "var main = GetComponent<ParticleSystem>().main;\n"
+                                   "main.colorOverLifetime.enabled = true;"},
+                          {"signature": "private bool IsStale(string stamp)",
+                           "body": "return stamp > 2f;"},
+                          {"signature": "private void FindSpawner()",
+                           "body": "var spawner = FindFirstObjectByType<EntitySpawner>();"},
+                          {"signature": "public float Ratio()", "body": "return 1f;"}],
+                      "update_extra": "int frames = 0;\nif (frames > 1) { int frames = 2; }"}),
+        Subsystem(kind="hud", name="GameHud", options={
+            "extra_fields": [{"name": "_meter", "type": "Slider"}]}),
+    ]
+    scripts = [
+        UnityScript(name="Radio", type="custom", description="d",
+                    extra_usings=["UnityEngine.UI"],
+                    extra_methods=[
+                        {"signature": "private void Play(int beat)",
+                         "body": "float k = PlayerHealth.Instance.Ratio();"},
+                        {"signature": "private void Next()", "body": "Play(1);"}],
+                    update_extra="Next();"),
+        UnityScript(name="Pickup", type="custom", description="d",
+                    update_extra="var hp = GameContext.Instance.Get<PlayerHealth>();\n"
+                                 "if (hp != null) hp.Flash();"),
+        UnityScript(name="Beacon", type="custom", description="d",
+                    update_extra="transform.Rotate(0f, 90f * Time.deltaTime, 0f);"),
+    ]
+    schema = UnitySchema(project_name="RejectBinding", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], scripts=scripts, packages=[])
+    return subs, schema
+
+
+@pytest.fixture(scope="module")
+def binding_run():
+    from src.unity_authored_check import final_component_record
+    config = _unity_references()
+    subs, schema = _binding_fixture()
+    before = schema.model_dump_json()
+    composer = MicroComposer("RejectBinding")
+    record, warnings = final_component_record(composer, subs, config, schema)
+    return {"config": config, "subs": subs, "schema": schema, "before": before,
+            "composer": composer, "record": record, "warnings": warnings}
+
+
+def _owner(row: dict) -> str:
+    return row.get("script") or row["subsystem"]["kind"]
+
+
+def test_binding_errors_are_rejected_with_the_compiler_wording(binding_run):
+    rows = binding_run["record"]["authored_rejections"]["rejections"]
+    proven = {(_owner(r), r["channel"], r["member"]): r["detail"]
+              for r in rows if r["reason"] == "binding_error"}
+    assert set(proven) == {("health", "extra_methods", "Flash"),
+                           ("health", "extra_methods", "IsStale"),
+                           ("health", "update_extra", ""),
+                           ("Radio", "extra_methods", "Play"),
+                           ("Pickup", "update_extra", "")}
+    assert "CS1061" in proven[("health", "extra_methods", "Flash")]
+    assert "colorOverLifetime" in proven[("health", "extra_methods", "Flash")]
+    assert "CS0019" in proven[("health", "extra_methods", "IsStale")]
+    assert "CS0136" in proven[("health", "update_extra", "")]
+    assert "CS0117" in proven[("Radio", "extra_methods", "Play")]
+    assert any("proven unable to compile" in w for w in binding_run["warnings"])
+
+
+def test_what_a_missing_package_or_runtime_file_could_explain_still_ships(binding_run):
+    record = binding_run["record"]["authored_rejections"]
+    members = {(_owner(r), r["member"]) for r in record["rejections"]}
+    assert ("hud", "_meter") not in members          # Slider: UnityEngine.UI unresolved
+    assert ("health", "FindSpawner") not in members  # EntitySpawner: a Step 6 runtime file
+    assert ("health", "Ratio") not in members        # binds cleanly
+    assert ("Beacon", "") not in members
+    why = {row["fragment"]: row["why"] for row in record["binding"]["unverified"]}
+    assert "UnityEngine.UI" in why["hud/GameHud extra_fields[0]"]
+    assert "EntitySpawner" in why["health/PlayerHealth extra_methods[2]"]
+    assert "UnityEngine.UI" in record["binding"]["unresolved_namespaces"]
+    assert record["binding"]["unattributed"] == []
+
+
+def test_callers_of_a_rejected_member_follow_across_files_and_rounds(binding_run):
+    record = binding_run["record"]["authored_rejections"]
+    reasons = {(_owner(r), r["channel"], r["member"]): r["reason"]
+               for r in record["rejections"]}
+    # Radio imports UnityEngine.UI, so its CS0103 could be a package name: the
+    # rule-3 cascade, not the compiler, rejects Play's callers.
+    assert reasons[("Radio", "extra_methods", "Next")] == "references_rejected"
+    assert reasons[("Radio", "update_extra", "")] == "references_rejected"
+    # Pickup only fails once Flash is gone: a later round finds it.
+    assert reasons[("Pickup", "update_extra", "")] == "binding_error"
+    assert record["binding"]["rounds"] >= 2 and record["binding"]["converged"] is True
+    assert binding_run["record"]["script_source_check"]["diagnostics"] == [
+        d for d in binding_run["record"]["script_source_check"]["diagnostics"]
+        if d["callsite"]["line_text"].strip() == "using UnityEngine.UI;"]
+
+
+def test_schema_stays_verbatim_and_step6_drops_the_recorded_script_fragments(binding_run):
+    from src.unity_compose import drop_owned_scripts
+    from src.unity_generator import (UnityProjectGenerator, prepare_scripts,
+                                     script_render_context, stub_known_types)
+    schema = binding_run["schema"]
+    assert schema.model_dump_json() == binding_run["before"]
+    project = schema.model_copy(deep=True)
+    project.meta["component_api_final"] = binding_run["record"]
+    units = binding_run["composer"].plan(binding_run["subs"])
+    project.scripts = drop_owned_scripts(project.scripts, units)
+    known = stub_known_types(project, units)
+    prepare_scripts(project)
+    by_name = {s.name: s for s in project.scripts}
+    assert by_name["Radio"].extra_methods == [] and by_name["Radio"].update_extra == ""
+    assert by_name["Pickup"].update_extra == ""
+    assert "transform.Rotate" in by_name["Beacon"].update_extra
+    rendered = UnityProjectGenerator().render_project_scripts(
+        project, script_render_context(project, units), known)
+    text = "\n".join(rendered.values())
+    assert "PlayerHealth.Instance" not in text and "hp.Flash()" not in text
+
+
+def test_the_binding_check_is_deterministic(binding_run):
+    from src.unity_authored_check import final_component_record
+    subs, schema = _binding_fixture()
+    record, _warnings = final_component_record(MicroComposer("RejectBinding"), subs,
+                                               binding_run["config"], schema)
+    assert (record["authored_rejections"]
+            == binding_run["record"]["authored_rejections"])
+
+
+def test_without_the_reference_profile_rule_4_is_named_not_run(roslyn, monkeypatch):
+    from src.unity_authored_check import final_component_record
+    monkeypatch.setattr("src.unity_authored_check.resolve_references",
+                        lambda _config: ((), {"status": "unavailable",
+                                              "error": "no editor in this test"}))
+    subs, schema = _binding_fixture()
+    record, warnings = final_component_record(MicroComposer("RejectBinding"), subs,
+                                              {}, schema)
+    binding = record["authored_rejections"]["binding"]
+    assert binding == {"status": "not_run", "reason": "no Unity reference profile resolved"}
+    assert any("rule 4) not run" in w for w in warnings)
+    assert all(r["reason"] != "binding_error"
+               for r in record["authored_rejections"]["rejections"])
+
+
+def test_recorded_script_rejections_drop_by_content_and_report_misses():
+    from src.unity_authored_reject import apply_recorded_script_rejections
+    from src.unity_schema import CodeMethod, UnitySchema, UnityScript
+    twin = {"signature": "private void Tick()", "body": "Step();"}
+    script = UnityScript(name="Clock", type="custom", description="d",
+                         extra_methods=[twin, dict(twin)], update_extra="Tick();")
+    schema = UnitySchema(project_name="Replay", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], scripts=[script], packages=[])
+    content = fragment_content(CodeMethod(**twin))
+    schema.meta["component_api_final"] = {"authored_rejections": {"rejections": [
+        {"script": "Clock", "channel": "extra_methods", "index": 1, "occurrence": 1,
+         "original": json.loads(content)},
+        {"script": "Clock", "channel": "update_extra", "index": 0, "occurrence": 0,
+         "original": "Gone();"}]}}
+    misses = apply_recorded_script_rejections(schema)
+    assert [m.signature for m in script.extra_methods] == ["private void Tick()"]
+    assert script.update_extra == "Tick();"
+    assert len(misses) == 1 and "update_extra[0]" in misses[0]
+
+
+def test_the_step35_oracle_ignores_a_record_left_in_a_saved_schema():
+    """A replayed schema still carries its run's record; the correction oracle
+    (no explicit record) must render every authored fragment verbatim."""
+    from src.unity_authored_check import AuthoredSourceChecker
+    from src.unity_schema import UnitySchema, UnityScript
+    script = UnityScript(name="Clock", type="custom", description="d", update_extra="Tick();")
+    schema = UnitySchema(project_name="Replay", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], scripts=[script], packages=[])
+    schema.meta["component_api_final"] = {"authored_rejections": {"rejections": [
+        {"script": "Clock", "channel": "update_extra", "index": 0, "occurrence": 0,
+         "original": "Tick();"}]}}
+    composer = MicroComposer("Replay")
+    oracle = AuthoredSourceChecker(composer=composer, subsystems=[], component_api=None,
+                                   references=(), schema=schema)
+    shipped = oracle._shipped_scripts(schema)
+    assert "authored_rejections" not in shipped.meta["component_api_final"]
+    judged = AuthoredSourceChecker(composer=composer, subsystems=[], component_api=None,
+                                   references=(), schema=schema,
+                                   rejections={"rejections": []})
+    assert judged._shipped_scripts(schema).meta["component_api_final"][
+        "authored_rejections"] == {"rejections": []}
+
+
+def test_a_fragment_is_located_only_where_it_occurs_exactly_once():
+    from src.unity_authored_reject import _locate, _numbered
+    text = ("class A\n{\n    [SerializeField] private int _hp = 3;\n"
+            "    void Update()\n    {\n        Tick();\n        Tick();\n    }\n}\n")
+    numbered = _numbered(text)
+    assert _locate(numbered, ["private int _hp = 3;"], True) == (3, 3)
+    assert _locate(numbered, ["nt _hp = 3;"], True) is None     # not at a token boundary
+    assert _locate(numbered, ["Tick();"], False) is None        # twice: never guessed
+    assert _locate(numbered, ["Tick();", "Tick();"], False) == (6, 7)

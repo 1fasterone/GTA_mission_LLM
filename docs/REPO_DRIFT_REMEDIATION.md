@@ -32,7 +32,7 @@ Reviewed on main `538b4d3` (2026-12-02).
 | S0 atom/backend support audit | Done | #283; `support_audit --check` passes (Unity 65 executable / 25 descriptive / 6 internal) |
 | S0 vocabulary/alias review | Done (R1) | All 16 `S0-followup-*` entries closed; one owner per token, dialog/escort helpers registered, six capability placeholders retired (at R1: Unity 71 executable / 25 descriptive / 0 internal) |
 | S1 Roslyn API extraction | Done | #284, #285 |
-| S2 consumer cutover | Done; R0 closeout complete | `c239ac8`; R0 removed the surviving tables, binder and erasers (see R0) |
+| S2 consumer cutover | Done; R0 closeout complete | `c239ac8`; R0 removed the surviving tables, binder and erasers (see R0). Follow-up: authored fragments Roslyn proves unable to compile are rejected and recorded, never restored (see "S2 follow-up") |
 | S3 ownership closure | Done | #289; 3 `connected_and_owned`, 2 `connected_but_not_attached`, 1 `missing_provider` |
 | Phase 3 schema authority | Done | #290 |
 | Untouched-brief preflight | Done | #291 |
@@ -167,6 +167,53 @@ semantics come from real assemblies. ruff, mypy, full pytest and both audits
 passed locally, and the real Unity Editor compile gate (`unity-validation.yml`,
 the "Unity generated-project compile" check) passed in CI on #292 before it
 merged.
+
+### S2 follow-up: authored fragments proven unable to compile
+
+S2 (`c239ac8`) restores every Step 3.5 channel verbatim after `default_fix`,
+so Roslyn rather than a normalizer reports what is wrong with authored code.
+The live `neon` batch (20 runs of `prompts/neon_fugitive.txt`) showed the cost:
+0 of 20 passed, and every Editor compile error in its furthest-reaching runs
+came from one authored fragment that could never compile. One bad fragment
+stopped the Editor from compiling every other script.
+
+`src/unity_authored_reject.py` now REJECTS such a fragment and never rewrites
+one. `final_component_record` runs it first, for the pipeline and the
+`unity-validate --compose` replay alike:
+
+| Rule | Rejected when | Judge |
+| --- | --- | --- |
+| 1 | an `extra_usings` entry outside `_KNOWN_NAMESPACES` (micros and custom scripts) | the known-namespace set; `heal_missing_usings` re-adds what the code needs |
+| 2 | a member that collides with the host class's own, an earlier authored one, or the class name | Roslyn's members of a probe render |
+| 3 | a fragment that does not parse alone or spills out of its slot, and any fragment naming a member only a rejected one declared | Roslyn parse of the fragment in its shipping `_inject.j2` text |
+| 4 | a micro or custom-script fragment the full project compilation proves does not bind | Roslyn against the Unity reference profile, diagnostic mapped to one fragment by line span |
+
+What a missing package assembly could explain is never rejected: CS0012, and
+CS0246/CS0234/CS0103 in a file importing a namespace the profile cannot resolve
+(TMPro, UnityEngine.UI), naming one, or naming a type a Step 6 runtime file
+outside the compilation declares. Those rows, and any error that maps to no
+single fragment, are recorded under `authored_rejections.binding` and left for
+the Editor gate.
+
+Rejection is content-addressed. `Subsystem.options`, `schema.microgens[].input`
+and `schema.scripts` keep the Pipeline LLM's text, and
+`meta.component_api_final.authored_rejections` keeps each original with its
+reason. Micros drop the fragment in `MicroComposer._resolve`. Custom scripts
+drop it in Step 6's `prepare_scripts`, before any normalizer. The Step 3.5
+correction oracle renders without a plan, so the model still sees raw errors.
+R0's "invented collaborator ships with a recorded diagnostic" now applies only
+to what rule 4 cannot prove.
+
+Evidence: a deterministic replay (Steps 4-6, no LLM) of the saved neon run-12
+schema, which is replayed Pipeline LLM output and not a new live run. Rules
+1-3 cleared its 5 declaration errors. That exposed 21 binding errors they had
+masked. Rule 4 rejected 17 fragments in 3 rounds (about 18 s) and the real
+Unity 6000.1.4f1 Editor compiled the project with 0 errors. Its playtest still
+fails on a runtime log error (an `OnAudioFilterRead` component on an object
+with several AudioSources), which is outside this compile gate. Not covered:
+an error provable only with package assemblies in the profile
+(`component_api.package_assemblies`), such as run 08's
+`Cinemachine.VirtualCamera`.
 
 ### R2 progress
 

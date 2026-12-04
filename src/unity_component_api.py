@@ -118,6 +118,47 @@ def _preserve(output_dir: Path | None, sources: Mapping[str, str], report: dict)
     (output_dir / "component-api.json").write_text(canonical_json(report), encoding="utf-8")
 
 
+def _run_extractor(ordered: Mapping[str, str], defines: Sequence[str] = ()
+                   ) -> tuple[dict, dict[str, str], int]:
+    """Run the pinned extractor once: `(raw manifest, toolchain, exit code)`.
+
+    Exit code 1 means Roslyn reported parse or declaration diagnostics; the
+    manifest still carries every declaration it recovered.
+    """
+    binary, toolchain = _tool(ordered)
+    dotnet = shutil.which("dotnet")
+    assert dotnet is not None
+    request = {"sources": [{"path": p, "text": s} for p, s in ordered.items()], "defines": sorted(set(defines))}
+    try:
+        process = subprocess.run([dotnet, str(binary)], input=canonical_json(request),
+                                 cwd=TOOL_DIR, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ComponentApiUnavailable(f"extractor could not run: {exc}", ordered) from exc
+    if process.returncode not in (0, 1):
+        raise ComponentApiUnavailable(f"extractor invocation failed: {process.stderr}", ordered)
+    try:
+        raw = json.loads(process.stdout)
+    except (ValueError, TypeError) as exc:
+        raise ComponentApiUnavailable(f"invalid extractor response: {process.stdout}", ordered) from exc
+    if raw.get("format") != "csharp-declarations/v1":
+        raise ComponentApiError("unsupported extractor manifest", ordered, raw)
+    return raw, toolchain, process.returncode
+
+
+def extract_declarations(sources: Mapping[str, str]) -> dict[str, Any]:
+    """Roslyn's declarations and diagnostics for `sources`, judged by nobody.
+
+    Unlike `extract_sources` this is not a contract: a source with parse or
+    declaration errors is reported, not refused, so a caller can ask Roslyn
+    what a fragment declares and whether it parses at all. Raises only when
+    the pinned toolchain cannot run (`ComponentApiUnavailable`).
+    """
+    ordered = dict(sorted(sources.items()))
+    raw, _toolchain, _code = _run_extractor(ordered)
+    return {"types": raw["types"], "diagnostics": raw["diagnostics"]}
+
+
 def extract_sources(sources: Mapping[str, str], *, selection: Sequence[dict] = (),
                     defines: Sequence[str] = (), output_dir: Path | None = None) -> ComponentApi:
     """Exact rendered-source/selection/toolchain identity; no class-only cache."""
@@ -125,28 +166,11 @@ def extract_sources(sources: Mapping[str, str], *, selection: Sequence[dict] = (
     identity = {"format": FORMAT, "selection": deepcopy(list(selection)), "sources": [
         {"path": p, "content_hash": chash(COMPONENT_API_SOURCE, {"utf8": s})} for p, s in ordered.items()]}
     try:
-        binary, toolchain = _tool(ordered)
-        dotnet = shutil.which("dotnet")
-        assert dotnet is not None
-        request = {"sources": [{"path": p, "text": s} for p, s in ordered.items()], "defines": sorted(set(defines))}
-        try:
-            process = subprocess.run([dotnet, str(binary)], input=canonical_json(request),
-                                     cwd=TOOL_DIR, capture_output=True, text=True,
-                                     encoding="utf-8", timeout=300)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ComponentApiUnavailable(f"extractor could not run: {exc}", ordered) from exc
-        if process.returncode not in (0, 1):
-            raise ComponentApiUnavailable(f"extractor invocation failed: {process.stderr}", ordered)
-        try:
-            raw = json.loads(process.stdout)
-        except (ValueError, TypeError) as exc:
-            raise ComponentApiUnavailable(f"invalid extractor response: {process.stdout}", ordered) from exc
-        if raw.get("format") != "csharp-declarations/v1":
-            raise ComponentApiError("unsupported extractor manifest", ordered, raw)
+        raw, toolchain, returncode = _run_extractor(ordered, defines)
         document = {**identity, "toolchain": {**toolchain, "roslyn": raw["roslyn"], "language": raw["language"]},
                     "defines": raw["defines"], "types": raw["types"], "diagnostics": raw["diagnostics"],
                     "semantic_compilation": raw["semantic_compilation"]}
-        if process.returncode or raw["diagnostics"]:
+        if returncode or raw["diagnostics"]:
             detail = "; ".join(f"{d['path']}({d['line']},{d['column']}): {d['code']}: {d['message']}"
                                for d in raw["diagnostics"])
             raise ComponentApiError(detail or "extractor rejected source", ordered, document)
@@ -170,8 +194,12 @@ _AUTHORING_CHANNELS = frozenset({
 
 def _render_one(composer: Any, index: int, original: Any, *, include_authored: bool,
                 temporary: Path, options_update: Mapping[str, Any] | None = None
-                ) -> tuple[dict[str, str], dict]:
-    """Render one selected subsystem at its manifest ordinal."""
+                ) -> tuple[dict[str, str], dict, Any]:
+    """Render one selected subsystem at its manifest ordinal.
+
+    Returns the rendered sources, the selection row and the resolved micro
+    schema the sources were rendered from.
+    """
     sub = original.model_copy(deep=True)
     if not include_authored:
         for channel in _AUTHORING_CHANNELS:
@@ -194,7 +222,7 @@ def _render_one(composer: Any, index: int, original: Any, *, include_authored: b
     selection = {"kind": sub.kind, "variant": variant, "class_name": class_name,
                  "name": sub.name, "target": sub.target,
                  "schema_hash": digest(schema.model_dump(mode="json"))}
-    return sources, selection
+    return sources, selection, schema
 
 
 def _render_sources(composer: Any, subsystems: Sequence[Any], *,
@@ -205,9 +233,9 @@ def _render_sources(composer: Any, subsystems: Sequence[Any], *,
     production_paths: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="component-api-render-") as temporary:
         for index, original in enumerate(subsystems):
-            rendered, selection = _render_one(composer, index, original,
-                                              include_authored=include_authored,
-                                              temporary=Path(temporary))
+            rendered, selection, _schema = _render_one(composer, index, original,
+                                                       include_authored=include_authored,
+                                                       temporary=Path(temporary))
             for logical, source in rendered.items():
                 production = f"{original.kind}/{logical.split('/', 1)[1]}"
                 sources[logical] = source
@@ -227,11 +255,29 @@ def render_candidate_subsystem(composer: Any, subsystems: Sequence[Any], index: 
     the subsystem: the proposal is judged, never applied, here.
     """
     with tempfile.TemporaryDirectory(prefix="component-api-candidate-") as temporary:
-        rendered, _selection = _render_one(composer, index, subsystems[index],
-                                           include_authored=True,
+        rendered, _selection, _schema = _render_one(composer, index, subsystems[index],
+                                                    include_authored=True,
                                            temporary=Path(temporary),
                                            options_update=payload)
     return rendered
+
+
+def render_probe_subsystem(composer: Any, subsystems: Sequence[Any], index: int,
+                           payload: Mapping[str, Any]) -> tuple[dict[str, str], Any]:
+    """Render ONE subsystem's fragment-free baseline with `payload` merged in.
+
+    The authored channels are removed first, exactly as `render_baseline`
+    removes them, so the result is the selected baseline plus the payload's
+    own probe members: it shows where the production writer puts each
+    authoring channel and which declarations share its host class. Returns
+    the sources and the resolved micro schema they were rendered from.
+    """
+    with tempfile.TemporaryDirectory(prefix="component-api-probe-") as temporary:
+        rendered, _selection, schema = _render_one(composer, index, subsystems[index],
+                                                   include_authored=False,
+                                                   temporary=Path(temporary),
+                                                   options_update=payload)
+    return rendered, schema
 
 
 def render_baseline(composer: Any, subsystems: Sequence[Any]) -> tuple[dict[str, str], list[dict]]:
