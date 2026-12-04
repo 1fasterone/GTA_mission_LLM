@@ -100,10 +100,12 @@ Current controller, board, rules and projectile gameplay remains template-owned.
 `fire` aliases canonical `Shoot`. Since R3 the Unity `Shoot` lowerer fires
 through the one firing provider (`IFiringProvider.TryFire`) that the
 controller's fire input also calls; since R4 `Reload` reaches that provider's
-`TryReload` and `CycleWeapon` its `TryCycleWeapon` the same way, and
+`TryReload` and `CycleWeapon` its `TryCycleWeapon` the same way,
 `ThrowGrenade` reaches the separate grenade provider's
-`IGrenadeProvider.TryThrowGrenade`, which the grenade input also calls. The
-controller template owns weapon and grenade state.
+`IGrenadeProvider.TryThrowGrenade`, which the grenade input also calls, and
+`MeleeAttack` reaches the melee provider's `IMeleeProvider.TryMeleeAttack`,
+which the melee input also calls. The controller template owns weapon, grenade
+and melee state.
 
 The support authority is `python -m src.atoms.support_audit --check`, with derived
 `docs/atom_backend_inventory.json` and reviewed legacy debt in

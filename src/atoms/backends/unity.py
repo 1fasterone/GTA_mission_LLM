@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ... import firing_provider, grenade_provider
+from ... import firing_provider, grenade_provider, melee_provider
 
 
 def _v3(args: dict, x: str = "x", y: str = "y", z: str = "z") -> str:
@@ -512,6 +512,22 @@ def _throw_grenade(args: dict) -> str:
         "compose a controller with the throw_grenade ability\");\n"
         "else if (_grenade != GrenadeResult.Thrown)\n"
         "    Debug.LogWarning(\"[atom.ThrowGrenade] the grenade provider refused the throw: \" + _grenade);"
+    )
+
+
+def _melee_attack(args: dict) -> str:
+    # R4 (S6): MeleeAttack owns no melee state. It asks the Player's one melee
+    # provider (IMeleeProvider.TryMeleeAttack, src/melee_provider.py), the same
+    # gate the controller's V key calls, so the melee cooldown has one owner.
+    # Struck and Missed both swung; a refusal changes no state and is reported
+    # by its MeleeResult, never swallowed.
+    return (
+        f"var _melee = {melee_provider.MELEE_CALL};\n"
+        "if (_melee == MeleeResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.MeleeAttack] no IMeleeProvider on the Player: "
+        "compose a controller with the melee_attack ability\");\n"
+        "else if (_melee != MeleeResult.Struck && _melee != MeleeResult.Missed)\n"
+        "    Debug.LogWarning(\"[atom.MeleeAttack] the melee provider refused the attack: \" + _melee);"
     )
 
 
@@ -1209,6 +1225,7 @@ _SNIPPETS: dict[str, Any] = {
     "Reload":             _reload,
     "CycleWeapon":        _cycle_weapon,
     "ThrowGrenade":       _throw_grenade,
+    "MeleeAttack":        _melee_attack,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

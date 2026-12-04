@@ -240,6 +240,7 @@ class _GateProof(NamedTuple):
 
 _FIRING_TEMPLATE = _contract_template(provider_contracts.FIRING)
 _GRENADE_TEMPLATE = _contract_template(provider_contracts.GRENADE)
+_MELEE_TEMPLATE = _contract_template(provider_contracts.MELEE)
 # One proof per atom in provider_contracts.CONTRACTS; _provider_seam reads the
 # atom's contract (its resolver call, gate, host) from there.
 _GATE_PROOFS: dict[str, _GateProof] = {
@@ -298,6 +299,23 @@ _GATE_PROOFS: dict[str, _GateProof] = {
         routine_declaration="void LaunchGrenade()",
         input_name="grenade",
     ),
+    # R4 (S6), fourth behavior: the third contract.
+    "MeleeAttack": _GateProof(
+        tokens=(
+            (_MELEE_TEMPLATE, "MeleeResult TryMeleeAttack();"),
+            (_MELEE_TEMPLATE, "public static MeleeResult MeleePlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (meleeDown) TryMeleeAttack();"),
+            # The gate owns the cooldown, and the strike reaches the nearest
+            # damage receiver: a collider with none never absorbs the swing.
+            (_CONTROLLER_TEMPLATE,
+             "if (Time.time < _lastMeleeTime + meleeCooldown) return MeleeResult.CoolingDown;"),
+            (_CONTROLLER_TEMPLATE, "GameObject receiver = StrikeReceiver(c.gameObject);"),
+        ),
+        gate_signature="public MeleeResult TryMeleeAttack()",
+        routine_call="MeleeStrike()",
+        routine_declaration="bool MeleeStrike()",
+        input_name="melee",
+    ),
 }
 
 
@@ -339,8 +357,8 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
     """Prove ``atom`` and its player input reach one provider gate.
 
     R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload,
-    CycleWeapon -> TryCycleWeapon and ThrowGrenade -> TryThrowGrenade the same
-    way. Returns ``(lifecycle_seam, missing_seam, provenance)``. Each proof is
+    CycleWeapon -> TryCycleWeapon, ThrowGrenade -> TryThrowGrenade and
+    MeleeAttack -> TryMeleeAttack the same way. Returns ``(lifecycle_seam, missing_seam, provenance)``. Each proof is
     read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
     shared only if its private routine is reached from exactly one call site,
@@ -683,8 +701,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             ],
             template_owner_preserved="ControllerPipeline",
         ),
-        # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon and ThrowGrenade:
-        # each atom and its player input share one provider gate.
+        # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon, ThrowGrenade and
+        # MeleeAttack: each atom and its player input share one provider gate.
         *[_provider_connection(atom, contract, baseline,
                                provider_owners[contract.contract])
           for contract in provider_contracts.CONTRACTS
@@ -696,7 +714,8 @@ def _provider_connection(atom: str, contract: provider_contracts.ProviderContrac
                          baseline: dict[str, Any],
                          owners: dict[str, str]) -> dict[str, Any]:
     """The route of one provider-lowered atom, in its contract's mode
-    (``shared_firing_provider``, ``shared_grenade_provider``)."""
+    (``shared_firing_provider``, ``shared_grenade_provider``,
+    ``shared_melee_provider``)."""
     from ..atom_bindings import runtime_provider
     from ..micro.controller import provides_contract
 
