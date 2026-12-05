@@ -3,8 +3,10 @@
 R3 (S5) proved the Shoot atom and the fire input share one gate; R4 (S6) proves
 the Reload atom and the reload input share one gate, and the CycleWeapon atom
 and the weapon-cycle input another, in every controller variant that
-implements the firing provider, and the ThrowGrenade atom and the grenade input
-share the grenade provider's gate in every variant that implements that one.
+implements the firing provider, the ThrowGrenade atom and the grenade input
+share the grenade provider's gate in every variant that implements that one,
+and the MeleeAttack atom and the melee input share the melee provider's gate in
+every variant that implements that one.
 
 Every C# file written here comes from a production emitter:
 
@@ -18,16 +20,21 @@ Every C# file written here comes from a production emitter:
 - one R4 grenade thrower per grenade variant (``grenade_variants()``), each
   from ``MicroComposer.compose`` with the ``throw_grenade`` ability alone (no
   gun), and the ``GrenadeProvider`` and ``GrenadeFuse`` it emits;
+- one R4 melee attacker per melee variant (``melee_variants()``), each from
+  ``MicroComposer.compose`` with the ``melee_attack`` ability alone, and the
+  ``MeleeProvider`` it emits;
 - the ``IInputReader`` interface the controllers read, copied verbatim from the
   real input micro's emission;
 - ``IClimbingState``, rendered from the project generator's own template (the
   project generator, not the micro, emits it beside a climbing controller);
 - the ``GameSequencer``, ``ArmoryBehavior``, ``ArsenalBehavior``,
-  ``DepotBehavior`` and ``CoinBehavior`` that ``UnityProjectGenerator`` renders
-  for a schema whose ``atoms`` is ``[Shoot]``, whose ``Armory`` entity's
-  ``atoms`` is ``[Reload, Despawn self]``, whose ``Arsenal`` entity's ``atoms``
-  is ``[CycleWeapon, Despawn self]`` and whose ``Depot`` entity's ``atoms`` is
-  ``[ThrowGrenade, Despawn self]`` (all spawn triggers), and whose ``Coin``
+  ``DepotBehavior``, ``DojoBehavior`` and ``CoinBehavior`` that
+  ``UnityProjectGenerator`` renders for a schema whose ``atoms`` is
+  ``[Shoot]``, whose ``Armory`` entity's ``atoms`` is ``[Reload, Despawn
+  self]``, whose ``Arsenal`` entity's ``atoms`` is ``[CycleWeapon, Despawn
+  self]``, whose ``Depot`` entity's ``atoms`` is ``[ThrowGrenade, Despawn
+  self]`` and whose ``Dojo`` entity's ``atoms`` is ``[MeleeAttack, Despawn
+  self]`` (all spawn triggers), and whose ``Coin``
   entity's ``atoms`` is the canned ``collect`` sequence (a ``player_contact``
   trigger, ``behavior_map.behavior_trigger``).
 
@@ -48,7 +55,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from src import firing_provider, grenade_provider, provider_contracts  # noqa: E402
+from src import firing_provider, grenade_provider, melee_provider, provider_contracts  # noqa: E402
 from src.atoms.base import AtomInvocation  # noqa: E402
 from src.atoms.behavior_map import (  # noqa: E402
     TRIGGER_PLAYER_CONTACT,
@@ -145,6 +152,13 @@ GRENADE_OPTIONS = {
     "input_backend": "legacy",
     "abilities": ["throw_grenade"],
 }
+# R4 (S6) melee attackers: the melee_attack ability alone, so each proves the
+# melee contract stands without a gun or grenades. The template defaults (25
+# damage, 1.5 m reach, a 0.8 s cooldown) are what the test asserts.
+MELEE_OPTIONS = {
+    "input_backend": "legacy",
+    "abilities": ["melee_attack"],
+}
 # The entity whose atoms route hosts the lowered Reload atom. Its sequence
 # ends in Despawn of itself, so EntityBehavior runs it exactly once; a
 # sequence that does not end in Despawn loops (one pass per frame since #302),
@@ -165,6 +179,11 @@ CYCLE_ENTITY_ATOMS = [AtomInvocation(atom="CycleWeapon"),
 GRENADE_ENTITY = "Depot"
 GRENADE_ENTITY_ATOMS = [AtomInvocation(atom="ThrowGrenade"),
                         AtomInvocation(atom="Despawn", args={"entity": "self"})]
+# The entity whose atoms route hosts the lowered MeleeAttack atom, run once for
+# the same reason as the Armory's.
+MELEE_ENTITY = "Dojo"
+MELEE_ENTITY_ATOMS = [AtomInvocation(atom="MeleeAttack"),
+                      AtomInvocation(atom="Despawn", args={"entity": "self"})]
 CONTACT_ENTITY = "Coin"
 CONTACT_ENTITY_ATOMS = expand_behavior("collect")
 
@@ -210,6 +229,11 @@ def grenade_variants() -> list[str]:
     return _provider_variants(provider_contracts.GRENADE, GRENADE_OPTIONS["abilities"])
 
 
+def melee_variants() -> list[str]:
+    """Every variant that implements the melee provider with the attackers' abilities."""
+    return _provider_variants(provider_contracts.MELEE, MELEE_OPTIONS["abilities"])
+
+
 def _pascal(variant: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in variant.split("_"))
 
@@ -229,6 +253,11 @@ def grenade_shooter_name(variant: str) -> str:
     return "Grenade" + _pascal(variant)
 
 
+def melee_attacker_name(variant: str) -> str:
+    """The class name of a variant's melee attacker (``2d_platformer`` -> ``Melee2dPlatformer``)."""
+    return "Melee" + _pascal(variant)
+
+
 def _reload_subsystem(variant: str) -> Subsystem:
     return Subsystem(kind="controller", variant=variant, target="player",
                      name=reload_shooter_name(variant), options=deepcopy(RELOAD_OPTIONS))
@@ -242,6 +271,11 @@ def _cycle_subsystem(variant: str) -> Subsystem:
 def _grenade_subsystem(variant: str) -> Subsystem:
     return Subsystem(kind="controller", variant=variant, target="player",
                      name=grenade_shooter_name(variant), options=deepcopy(GRENADE_OPTIONS))
+
+
+def _melee_subsystem(variant: str) -> Subsystem:
+    return Subsystem(kind="controller", variant=variant, target="player",
+                     name=melee_attacker_name(variant), options=deepcopy(MELEE_OPTIONS))
 
 
 def _firearm_subsystem() -> Subsystem:
@@ -273,7 +307,8 @@ def emit(project_path: Path) -> dict[str, str]:
     controllers = [HITSCAN, BALLISTIC, _firearm_subsystem(),
                    *(_reload_subsystem(variant) for variant in reload_variants()),
                    *(_cycle_subsystem(variant) for variant in cycle_variants()),
-                   *(_grenade_subsystem(variant) for variant in grenade_variants())]
+                   *(_grenade_subsystem(variant) for variant in grenade_variants()),
+                   *(_melee_subsystem(variant) for variant in melee_variants())]
     with tempfile.TemporaryDirectory(prefix="firing-provider-") as temp_dir:
         for index, subsystem in enumerate(controllers):
             sources, units = _compose(subsystem, Path(temp_dir) / f"c{index}" / "Assets")
@@ -297,6 +332,8 @@ def emit(project_path: Path) -> dict[str, str]:
     for script in (grenade_provider.SCRIPT, grenade_provider.FUSE_SCRIPT):
         if script not in written:
             raise RuntimeError(f"the grenade throwers emitted no {script}")
+    if melee_provider.SCRIPT not in written:
+        raise RuntimeError("the melee attackers emitted no melee contract")
     interface = next((m.group(0) for source in reader.values()
                       if (m := _INTERFACE.search(source))), None)
     if interface is None:
@@ -322,20 +359,27 @@ def emit(project_path: Path) -> dict[str, str]:
                                               atoms=list(CYCLE_ENTITY_ATOMS)),
                                    EntitySpec(name=GRENADE_ENTITY, kind="prop", count=1,
                                               atoms=list(GRENADE_ENTITY_ATOMS)),
+                                   EntitySpec(name=MELEE_ENTITY, kind="prop", count=1,
+                                              atoms=list(MELEE_ENTITY_ATOMS)),
                                    EntitySpec(name=CONTACT_ENTITY, kind="pickup", count=1,
                                               atoms=list(CONTACT_ENTITY_ATOMS))])
-    # The hit-scan shooter implements the firing contract and the first grenade
-    # thrower the grenade contract; each atom binds to its own contract's one.
+    # The hit-scan shooter implements the firing contract, the first grenade
+    # thrower the grenade contract and the first melee attacker the melee
+    # contract; each atom binds to its own contract's one.
     grenade_thrower = grenade_shooter_name(grenade_variants()[0])
     grenade_unit = next(unit for unit in controller_units
                         if unit.class_name == grenade_thrower)
+    melee_attacker = melee_attacker_name(melee_variants()[0])
+    melee_unit = next(unit for unit in controller_units
+                      if unit.class_name == melee_attacker)
     files = generator.generate(schema, {},
-                               composed_units=[controller_units[0], grenade_unit])
+                               composed_units=[controller_units[0], grenade_unit, melee_unit])
     for source, atom, implementer in (
             ("atoms", "Shoot", HITSCAN.name),
             (f"entities[{RELOAD_ENTITY}].atoms", "Reload", HITSCAN.name),
             (f"entities[{CYCLE_ENTITY}].atoms", "CycleWeapon", HITSCAN.name),
-            (f"entities[{GRENADE_ENTITY}].atoms", "ThrowGrenade", grenade_thrower)):
+            (f"entities[{GRENADE_ENTITY}].atoms", "ThrowGrenade", grenade_thrower),
+            (f"entities[{MELEE_ENTITY}].atoms", "MeleeAttack", melee_attacker)):
         route = generator.last_atom_bindings.route(source)
         binding = route.atoms[0] if route is not None and route.atoms else None
         if (binding is None or binding.atom != atom or binding.runtime_provider is None
@@ -348,7 +392,8 @@ def emit(project_path: Path) -> dict[str, str]:
     written["GameSequencer.cs"] = files[f"{PROJECT}/Assets/Scripts/GameSequencer.cs"]
     for entity, atoms, atom in ((RELOAD_ENTITY, RELOAD_ENTITY_ATOMS, "Reload"),
                                 (CYCLE_ENTITY, CYCLE_ENTITY_ATOMS, "CycleWeapon"),
-                                (GRENADE_ENTITY, GRENADE_ENTITY_ATOMS, "ThrowGrenade")):
+                                (GRENADE_ENTITY, GRENADE_ENTITY_ATOMS, "ThrowGrenade"),
+                                (MELEE_ENTITY, MELEE_ENTITY_ATOMS, "MeleeAttack")):
         behavior = entity_behavior_class_name(entity)
         behavior_source = files[f"{PROJECT}/Assets/Scripts/{behavior}.cs"]
         contract = provider_contracts.contract_for_atom(atom)
@@ -392,11 +437,13 @@ def main() -> int:
     written = emit(args.project_path)
     print("firing_provider_sources=" + ",".join(sorted(written)))
     # The runner requires one RELOAD_PROVIDER_VARIANT_PASS per reload shooter,
-    # one CYCLE_WEAPON_PROVIDER_VARIANT_PASS per cycle shooter and one
-    # GRENADE_PROVIDER_VARIANT_PASS per grenade thrower named here.
+    # one CYCLE_WEAPON_PROVIDER_VARIANT_PASS per cycle shooter, one
+    # GRENADE_PROVIDER_VARIANT_PASS per grenade thrower and one
+    # MELEE_PROVIDER_VARIANT_PASS per melee attacker named here.
     print("reload_shooters=" + ",".join(reload_shooter_name(v) for v in reload_variants()))
     print("cycle_shooters=" + ",".join(cycle_shooter_name(v) for v in cycle_variants()))
     print("grenade_shooters=" + ",".join(grenade_shooter_name(v) for v in grenade_variants()))
+    print("melee_attackers=" + ",".join(melee_attacker_name(v) for v in melee_variants()))
     return 0
 
 

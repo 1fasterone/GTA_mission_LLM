@@ -61,17 +61,18 @@ They are never presented as real Pipeline LLM output or actual scene bindings.
 
 | Backend | Executable lowerers | Descriptive gaps | Unsupported definitions | Dispatch-only helpers |
 | --- | ---: | ---: | ---: | ---: |
-| Unity | 75 | 21 | 0 | 0 |
+| Unity | 76 | 20 | 0 | 0 |
 | GTA5 | 26 | 0 | 70 | 0 |
 
 The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, Dash, Descend,
-Dodge, Grab, Interact, MeleeAttack, Nitro, OpenInventory, OpenMap, Pause, Pitch,
+Dodge, Grab, Interact, Nitro, OpenInventory, OpenMap, Pause, Pitch,
 PrimaryAttack, RollPlane, SecondaryAttack, Throttle and UseItem, all baselined
 for S6. `fire` remains an alias of canonical `Shoot`, which R3 lowered (see
 "Shared firing provider" below). R4 lowered `Reload`, the first S6 behavior
 (see "Shared reload gate" below), `CycleWeapon`, the second (see "Shared
-weapon-cycle gate" below), and `ThrowGrenade`, the third and the first on its
-own contract (see "Shared grenade gate" below).
+weapon-cycle gate" below), `ThrowGrenade`, the third and the first on its
+own contract (see "Shared grenade gate" below), and `MeleeAttack`, the fourth,
+on a third contract (see "Shared melee gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -443,7 +444,7 @@ flowchart LR
 | Piece | Where | What it guarantees |
 | --- | --- | --- |
 | Contract | `GrenadeProvider.cs.j2`; `src/grenade_provider.py` | `GrenadeResult` (Thrown, NoProvider, NoGrenades), `IGrenadeProvider.TryThrowGrenade()`, `GrenadesLeft`, `GrenadeProviders.ThrowPlayer()` on the Player resolver |
-| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE)`: the controller micro, atom bindings, the generator's contract-only copy and the ownership audit loop over it instead of naming a contract. Duplicate atoms, calls or contract names fail at import |
+| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE)` at #324 (`MELEE` added since, see "Shared melee gate"): the controller micro, atom bindings, the generator's contract-only copy and the ownership audit loop over it instead of naming a contract. Duplicate atoms, calls or contract names fail at import |
 | Implementer | `Controller.cs.j2` with the `throw_grenade` ability (`provides_contract`) | `TryThrowGrenade()` refuses NoGrenades, otherwise spends one and is the only caller of `LaunchGrenade()`. Only the gate decrements `_grenadesLeft` |
 | Fallback grenade | `BuildFallbackGrenade()`; `GrenadeFuse.cs.j2` | With no prefab, a 0.25 m sphere with a `GrenadeFuse`. 2D variants swap the 3D collider for a `CircleCollider2D` and launch with a `Rigidbody2D` along the facing. The grenade ignores the thrower's colliders. The fuse syncs transforms, queries 3D and 2D colliders, sends `TakeDamage` once per damage receiver (the nearest object with a `TakeDamage` method, the collider's own or an ancestor's, so a root behind several child colliders is struck once; never the thrower) and removes the grenade |
 | Grenade input | `Update`: `if (grenadeDown) TryThrowGrenade();` | Both input backends read G; the input does not check the count itself |
@@ -485,6 +486,87 @@ self]`), and through the gate. The atom's grenade is launched, detonates, deals
 the rest, then NoGrenades is refused through both paths with no grenade built.
 The no-provider case covers no Player and a gun-only Player.
 
+## Shared melee gate (R4, S6)
+
+`MeleeAttack` is the fourth S6 behavior, on a third contract,
+`IMeleeProvider`. It and the controller's melee input (V) reach one gate, so
+the melee cooldown keeps one owner. Before R4 the input checked the cooldown
+itself and called a private `TryMeleeAttack()` that did not refuse, so an atom
+calling it would have skipped the cooldown. The strike also stopped at the
+first collider in reach that was not the attacker's own object, receiver or
+not, and the 2D overlap was centered on the attacker. Review of #326 found a
+third: the overlap still reaches half a range behind the attacker, and a
+receiver there was struck before one ahead. A failing Play Mode test proved
+each before its fix (`docs/REPO_DRIFT_REMEDIATION.md`, "R4
+progress: MeleeAttack").
+
+```mermaid
+flowchart LR
+  input[Controller.Update V input] --> gate
+  atom[MeleeAttack atom in any route host] --> resolve[MeleeProviders.MeleePlayer]
+  resolve --> gate[IMeleeProvider.TryMeleeAttack on the Player]
+  gate -->|CoolingDown| refuse[MeleeResult, nothing changed]
+  gate --> strike[MeleeStrike: overlap ahead, along the facing in 2D]
+  strike --> receiver[each collider's damage receiver; skip none, the attacker, and wholly behind]
+  receiver -->|nearest| hit[TakeDamage once: Struck]
+  receiver -->|none| miss[Missed, cooldown still restarted]
+```
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Contract | `MeleeProvider.cs.j2`; `src/melee_provider.py` | `MeleeResult` (Struck, Missed, CoolingDown, NoProvider), `IMeleeProvider.TryMeleeAttack()`, `MeleeProviders.MeleePlayer()` on the Player resolver |
+| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE)`, mode `shared_melee_provider`. No consumer changed: the micro, bindings, generator and audit already loop over the registry |
+| Implementer | `Controller.cs.j2` with the `melee_attack` ability (`provides_contract`) | `TryMeleeAttack()` refuses CoolingDown (`Time.time < _lastMeleeTime + meleeCooldown`), otherwise restarts the cooldown and is the only caller of `MeleeStrike()`. Only the gate writes `_lastMeleeTime` |
+| Strike | `MeleeStrike()`, `StrikeReceiver()`, `ReceivesDamage()` | Syncs transforms and overlaps ahead of the attacker (3D along `transform.forward`, 2D along `_facing` on 2d_fighting and +x elsewhere). A collider whose bounds lie wholly behind the attacker along that facing is skipped, though the overlap reaches it. Each collider's receiver is resolved by `GrenadeFuse`'s rule (the nearest object, itself or an ancestor, with a `TakeDamage` method); a collider with none is skipped, and the attacker is never struck in either direction of the hierarchy. The receiver whose collider bounds lie nearest the attacker gets `TakeDamage` once |
+| Melee input | `Update`: `if (meleeDown) TryMeleeAttack();` | Both input backends read V; the input does not check the cooldown itself |
+| Lowerer | `src/atoms/backends/unity.py:_melee_attack` | Emits only `MeleeProviders.MeleePlayer()`; `NoProvider` is a logged error with its remedy, `CoolingDown` a logged warning. `Struck` and `Missed` both swung and log nothing |
+| Typed binding | `AtomBinding.runtime_provider` | `{contract: IMeleeProvider, host: Player, implementer}`. A shooting or grenade controller is not a melee implementer: `MeleeAttack` with such a Player warns and gets a contract-only `MeleeProvider.cs` |
+| Ownership audit | `unity:AtomDef:MeleeAttack`, `shared_melee_provider` | Built by the same `_provider_connection` helper. The seam also requires the gate's cooldown refusal, the strike's `StrikeReceiver(c.gameObject)` lookup and its `if (inFront < 0f) continue;` skip |
+
+Per-variant coverage is the firing and grenade split again: the twelve variants
+that render `Controller.cs.j2` keep `melee_attack`. The vehicles and pointer
+prune it, and multi_mode renders another template. For those five the atom has
+no implementer: a build warning and a contract-only copy, so it compiles and
+refuses at runtime.
+
+Decisions:
+
+- **A third contract, not a firing or grenade gate.** Melee state lives in its
+  own `melee_attack` section. A melee-only controller needs no gun or grenades.
+- **The cooldown is a timestamp.** `_lastMeleeTime`, like the firing gate's
+  `_lastFireTime`, replaces the `_meleeCooldown` countdown `Update` decremented,
+  so the gate's cooldown runs out whether or not `Update` runs.
+- **One target, the nearest receiver in front.** A melee swing strikes one
+  body, as before; "nearest" is measured from the attacker to each receiver's
+  collider bounds, among those not wholly behind the attacker. The test is a
+  half-space on the bounds' farthest point along the facing, not a cone: the
+  overlap's center and radius are unchanged from before R4. Receiver resolution is `GrenadeFuse`'s, copied into the controller as
+  private helpers. A shared script would add a global type name beside
+  LLM-authored classes; a test pins the two copies equal.
+- **Missed is not a refusal.** It restarts the cooldown and the atom logs
+  nothing, as a hitscan `Fired` that hits nothing logs nothing.
+- **MeleeAttack takes no parameters.** `damage`, `range` and `cooldown` are
+  the controller's serialized fields (25, 1.5 m, 0.8 s); a cooldown here would
+  be a second one. A saved schema that passes them is named per build
+  (`ignored_args`), never rewritten. Its duration is `instant`.
+
+Evidence: `tests/test_melee_provider.py` (89 tests: variant split, per-variant
+gate and strike, the receiver rule against `GrenadeFuse`'s, both input
+backends, all three contracts on one controller, the registry, lowerer,
+binding, retired args, generation with and without an implementer, gun-only
+and grenade-only Players, an entity route, replay and drift, the ownership seam
+and its mutations, per-variant Roslyn compiles), and the Play Mode acceptance.
+`MeleeProviderPlayModeTests` runs every variant's melee-only attacker through
+the lowered atom, hosted by the generated `DojoBehavior`
+(`entities[Dojo].atoms` = `[MeleeAttack, Despawn self]`), and through the gate,
+with a floor, a sword under the attacker, the attacker's own `TakeDamage`, a
+near enemy, a rig and an enemy 0.5 m behind (in reach, and nearer than the
+enemy ahead). Only the near enemy is struck,
+CoolingDown is refused through the gate, the resolver and the atom, the rig's
+root is struck once, a Missed swing logs nothing, and neither the attacker nor
+the enemy behind is ever struck. The no-provider case covers no Player, a
+gun-only Player and a grenade-only Player.
+
 ## Ownership and reachability
 
 - Schema-level atoms lower into `GameSequencer.Start`, hosted by every gameplay
@@ -512,7 +594,8 @@ The no-provider case covers no Player and a gun-only Player.
   remain template-owned. ModelPipeline is an asset pipeline, not a gameplay
   provider. R3 and R4 add no owner: `Shoot`, `Reload` and `CycleWeapon` reach
   the controller's own firing-provider gates (`shared_firing_provider`),
-  `ThrowGrenade` its grenade-provider gate (`shared_grenade_provider`), and
+  `ThrowGrenade` its grenade-provider gate (`shared_grenade_provider`),
+  `MeleeAttack` its melee-provider gate (`shared_melee_provider`), and
   movement, physics and avatar ownership are unchanged.
 
 ## Migration queue and compatibility
@@ -528,7 +611,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
-| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, and `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, in every variant that implements each; 21 controller atoms remain, one behavior per PR, with per-variant advancing tests |
+| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade` and `MeleeAttack` through `IMeleeProvider.TryMeleeAttack`, in every variant that implements each; 20 controller atoms remain, one behavior per PR, with per-variant advancing tests |
 | S7–S8 | Migrate legal board operations and rules progression through one owner |
 
 The audit does not alter schemas, atom names, aliases, emitted C#, GUIDs or scene

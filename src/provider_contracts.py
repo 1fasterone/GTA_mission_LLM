@@ -1,7 +1,7 @@
 """Every runtime provider contract a controller gate implements and an atom resolves.
 
 R3 (S5) introduced one contract, ``IFiringProvider``; R4 (S6) adds
-``IGrenadeProvider``. Each contract follows the controller ability whose
+``IGrenadeProvider`` and ``IMeleeProvider``. Each contract follows the controller ability whose
 section owns its state, and each atom lowered through a contract emits exactly
 one resolver call that reaches exactly one gate. The consumers loop over
 ``CONTRACTS`` instead of naming a contract:
@@ -15,13 +15,14 @@ one resolver call that reaches exactly one gate. The consumers loop over
 - ``src/atoms/ownership_audit.py`` proves each atom's gate from source.
 
 The names themselves live in one small module per contract
-(``src/firing_provider.py``, ``src/grenade_provider.py``), which import nothing.
+(``src/firing_provider.py``, ``src/grenade_provider.py``,
+``src/melee_provider.py``), which import nothing.
 """
 from __future__ import annotations
 
 from typing import Mapping, NamedTuple, Optional
 
-from . import firing_provider, grenade_provider
+from . import firing_provider, grenade_provider, melee_provider
 
 
 class ProviderContract(NamedTuple):
@@ -73,7 +74,20 @@ GRENADE = ProviderContract(
     remedy=grenade_provider.REMEDY,
     mode="shared_grenade_provider",
 )
-CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE)
+MELEE = ProviderContract(
+    contract=melee_provider.CONTRACT,
+    host=melee_provider.HOST,
+    host_target=melee_provider.HOST_TARGET,
+    ability=melee_provider.ABILITY,
+    atom_calls=melee_provider.ATOM_CALLS,
+    atom_gates=melee_provider.ATOM_GATES,
+    template=melee_provider.TEMPLATE,
+    project_template=melee_provider.PROJECT_TEMPLATE,
+    script=melee_provider.SCRIPT,
+    remedy=melee_provider.REMEDY,
+    mode="shared_melee_provider",
+)
+CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE, MELEE)
 
 
 def contract_for_atom(atom: str) -> Optional[ProviderContract]:

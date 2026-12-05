@@ -271,19 +271,23 @@ CONTROLLER_ATOMS: list[AtomDef] = [
         engines=["unity"],
         params=[],
     ),
+    # R4 (S6): MeleeAttack swings once through the Player's melee provider
+    # (IMeleeProvider.TryMeleeAttack, src/melee_provider.py), the same gate the
+    # V key calls. The controller owns the melee damage, range and cooldown, so
+    # the atom takes no params: a damage, range or cooldown here could only be
+    # ignored or become a second cooldown. The swing is instant; the duration
+    # the old entry declared had no param behind it.
     AtomDef(
         name="MeleeAttack",
         category="controller",
-        description="Quick melee swing with the held weapon — for shooters (V).",
-        duration="duration_param",
+        description=("Swing once at the nearest damage receiver in reach through the "
+                     "Player's melee provider (the same gate as V); a refusal names "
+                     "its reason."),
+        duration="instant",
         side_effects=["damage", "animation"],
         aliases=["melee_attack", "butt_stroke", "whip"],
         engines=["unity"],
-        params=[
-            AtomParam(name="damage",   type="float", default=25.0, description="Damage on hit"),
-            AtomParam(name="range",    type="float", default=1.5,  description="Hit range in meters"),
-            AtomParam(name="cooldown", type="float", default=0.8,  description="Cooldown in seconds"),
-        ],
+        params=[],
     ),
 
     # ── FIGHTING ──────────────────────────────────────────────────────────────

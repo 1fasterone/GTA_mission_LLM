@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -415,7 +415,10 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private int   _grenadesLeft;
 {% endif %}
 {% if "melee_attack" in s.abilities %}
-    private float _meleeCooldown;
+    // When the last swing began; the gate refuses until meleeCooldown has
+    // passed. A timestamp, like _lastFireTime, so the cooldown runs out
+    // whether or not Update runs.
+    private float _lastMeleeTime = float.NegativeInfinity;
 {% endif %}
 {% if "primary_attack" in s.abilities %}
     private float _primaryCooldown;
@@ -1146,13 +1149,14 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         if (grenadeDown) TryThrowGrenade();
 {% endif %}
 {% if "melee_attack" in s.abilities %}
-        if (_meleeCooldown > 0f) _meleeCooldown -= Time.deltaTime;
 {% if s.input_backend == "input_system" %}
         bool meleeDown = kb != null && kb.vKey.wasPressedThisFrame;
 {% else %}
         bool meleeDown = Input.GetKeyDown(KeyCode.V);
 {% endif %}
-        if (meleeDown && _meleeCooldown <= 0f) TryMeleeAttack();
+        // Melee input asks the same gate the MeleeAttack atom does
+        // (IMeleeProvider).
+        if (meleeDown) TryMeleeAttack();
 {% endif %}
 
         // ── Fighting ──────────────────────────────────────────────────────────
@@ -2142,20 +2146,103 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     }
 {% endif %}
 {% if "melee_attack" in s.abilities %}
-    private void TryMeleeAttack()
+    /// <summary>The one melee gate (IMeleeProvider). Melee input and the
+    /// MeleeAttack atom both call it; nothing else calls MeleeStrike(). A
+    /// refused swing changes no state and names its reason; a swing that
+    /// reaches no receiver is Missed and still restarts the cooldown.</summary>
+    public MeleeResult TryMeleeAttack()
     {
-        _meleeCooldown = meleeCooldown;
+        if (Time.time < _lastMeleeTime + meleeCooldown) return MeleeResult.CoolingDown;
+        _lastMeleeTime = Time.time;
+        return MeleeStrike() ? MeleeResult.Struck : MeleeResult.Missed;
+    }
+
+    /// <summary>One swing ahead of the attacker: TakeDamage, once, to the
+    /// nearest damage receiver in reach in front of it. A collider with no
+    /// receiver (the floor, a wall, the attacker's own sword) never absorbs
+    /// the swing, one lying wholly behind the attacker is out of it, and the
+    /// attacker is never struck. Only TryMeleeAttack() calls it.</summary>
+    private bool MeleeStrike()
+    {
+        Vector3 origin = transform.position;
 {% if variant.startswith("2d_") %}
-        Collider2D[] hits = Physics2D.OverlapCircleAll(transform.position, meleeRange);
+        // The way the attacker faces{{ ": _facing" if variant == "2d_fighting" else ": +x" }}.
+        Vector3 ahead = Vector3.right * {{ "_facing" if variant == "2d_fighting" else "1f" }};
+        // Count colliders moved since the last physics step where they are now.
+        Physics2D.SyncTransforms();
+        Vector2 center = (Vector2)(origin + ahead * (meleeRange * 0.5f));
+        Collider2D[] hits = Physics2D.OverlapCircleAll(center, meleeRange);
 {% else %}
-        Collider[] hits = Physics.OverlapSphere(transform.position + transform.forward * meleeRange * 0.5f, meleeRange);
+        Vector3 ahead = transform.forward;
+        // Count colliders moved since the last physics step where they are now.
+        Physics.SyncTransforms();
+        Collider[] hits = Physics.OverlapSphere(origin + ahead * (meleeRange * 0.5f), meleeRange);
 {% endif %}
+        GameObject target = null;
+        float nearest = float.PositiveInfinity;
         foreach (var c in hits)
         {
-            if (c.gameObject == gameObject) continue;
-            c.SendMessage("TakeDamage", meleeDamage, SendMessageOptions.DontRequireReceiver);
-            break;
+            GameObject receiver = StrikeReceiver(c.gameObject);
+            if (receiver == null) continue;
+            // Never the attacker: not a receiver under it, nor one it sits under.
+            if (receiver.transform.IsChildOf(transform)
+                || transform.IsChildOf(receiver.transform)) continue;
+            Vector3 offset = c.bounds.ClosestPoint(origin) - origin;
+{% if variant.startswith("2d_") %}
+            offset.z = 0f;
+{% endif %}
+            // Only in front: the overlap reaches half a range behind the
+            // attacker, so a collider whose farthest point along the facing
+            // is still behind it is out of the swing.
+            Bounds box = c.bounds;
+            float inFront = Vector3.Dot(box.center - origin, ahead)
+                + Mathf.Abs(ahead.x) * box.extents.x
+                + Mathf.Abs(ahead.y) * box.extents.y
+                + Mathf.Abs(ahead.z) * box.extents.z;
+            if (inFront < 0f) continue;
+            if (offset.sqrMagnitude < nearest)
+            {
+                nearest = offset.sqrMagnitude;
+                target = receiver;
+            }
         }
+        if (target == null) return false;
+        target.SendMessage("TakeDamage", meleeDamage, SendMessageOptions.DontRequireReceiver);
+        return true;
+    }
+
+    // Whether a behaviour type declares a TakeDamage method, found by name the
+    // way SendMessage finds it. A type's answer never changes, so it is cached.
+    private static readonly Dictionary<System.Type, bool> _receivesDamage =
+        new Dictionary<System.Type, bool>();
+
+    /// <summary>The nearest object, <paramref name="target"/> or an ancestor,
+    /// with a TakeDamage method; null when none has one. The rule GrenadeFuse
+    /// uses: a body whose colliders sit on children and whose Health sits on
+    /// its root is struck on the root.</summary>
+    private static GameObject StrikeReceiver(GameObject target)
+    {
+        for (Transform node = target.transform; node != null; node = node.parent)
+            foreach (MonoBehaviour behaviour in node.GetComponents<MonoBehaviour>())
+                if (behaviour != null && ReceivesDamage(behaviour.GetType()))
+                    return node.gameObject;
+        return null;
+    }
+
+    private static bool ReceivesDamage(System.Type type)
+    {
+        if (_receivesDamage.TryGetValue(type, out bool receives)) return receives;
+        const System.Reflection.BindingFlags declared =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+        receives = false;
+        // A private TakeDamage on a base class is not in a derived type's
+        // method list, so each class in the chain is asked for its own.
+        for (System.Type current = type; current != null && !receives; current = current.BaseType)
+            foreach (System.Reflection.MethodInfo method in current.GetMethods(declared))
+                if (method.Name == "TakeDamage") { receives = true; break; }
+        _receivesDamage[type] = receives;
+        return receives;
     }
 {% endif %}
 

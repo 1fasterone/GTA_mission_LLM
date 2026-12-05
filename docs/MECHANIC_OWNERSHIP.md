@@ -89,6 +89,17 @@ fails validation too: every representative route has a provider.
   to call the gate, `LaunchGrenade()` to be reached from exactly one call site
   inside `TryThrowGrenade()`, and the fallback grenade and its fuse to exist:
   without them an unassigned prefab throws nothing.
+- Unity `MeleeAttack` lowers to `MeleeProviders.MeleePlayer()`, which calls
+  `IMeleeProvider.TryMeleeAttack` on the Player: the same gate the
+  controller's `Update` melee (V) input calls (R4, S6). It is the route on the
+  third contract, so its mode is `shared_melee_provider` and its owner is read
+  from the template classes that implement `IMeleeProvider`. Same helper, same
+  owner (`ControllerPipeline`). Its seam requires the input to call the gate,
+  the gate to refuse CoolingDown itself, `MeleeStrike()` to be reached from
+  exactly one call site inside `TryMeleeAttack()`, and the strike to resolve
+  each collider's damage receiver and skip one wholly behind the attacker: an
+  input that checks the cooldown or strikes directly, or a strike that lets any
+  collider absorb the swing or reaches behind the attacker, loses the seam.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

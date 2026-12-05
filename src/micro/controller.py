@@ -735,7 +735,9 @@ class ControllerPipeline(UnityMicroPipeline):
         "_grenadesLeft", "maxgrenades", "throwforce",
         "grenadethrowforce", "grenadeprefab", "grenadefusetime",
         "grenadeblastradius", "grenadedamage", "grenadesleft",
-        "_meleeCooldown",
+        "meleedamage", "meleerange", "meleecooldown", "_lastmeleetime",
+        "trymeleeattack", "meleestrike", "strikereceiver", "receivesdamage",
+        "_receivesdamage",
         "weapons", "weaponnames", "weapondamage", "weaponfirerate",
         "weaponmagazinesize", "weaponreloadtime", "weaponrange",
         "startingreserveammo", "_reserveammo", "addammo", "reserveammo",
@@ -1054,9 +1056,9 @@ class ControllerPipeline(UnityMicroPipeline):
                 continue
             # Each contract the class implements, which its atoms reach it
             # through (IFiringProvider: Shoot, Reload, CycleWeapon;
-            # IGrenadeProvider: ThrowGrenade). The generator emits a
-            # contract-only copy instead when such an atom is lowered and no
-            # composed controller provides it.
+            # IGrenadeProvider: ThrowGrenade; IMeleeProvider: MeleeAttack).
+            # The generator emits a contract-only copy instead when such an
+            # atom is lowered and no composed controller provides it.
             (scripts_dir / contract.script).write_text(
                 env.get_template(contract.template).render(
                     emitter="Unity Micro Pipeline"),
