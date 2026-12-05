@@ -4,7 +4,7 @@
       "consumers": [
         "src/capability_resolver.py:260",
         "src/capability_resolver.py:317",
-        "src/unity_generator.py:2511",
+        "src/unity_generator.py:2520",
         "src/atom_bindings.py:362"
       ],
       "producer": "UnitySchema.atoms",
@@ -13,7 +13,7 @@
     {
       "consumers": [
         "src/capability_resolver.py:317",
-        "src/unity_generator.py:2511"
+        "src/unity_generator.py:2520"
       ],
       "producer": "MicrogensSpec.atoms",
       "source": "src/unity_schema.py:1009"
@@ -21,7 +21,7 @@
     {
       "consumers": [
         "src/unity_resolver.py:307",
-        "src/unity_generator.py:2511",
+        "src/unity_generator.py:2520",
         "src/atom_bindings.py:362"
       ],
       "descriptor_source": "src/atoms/behavior_map.py:31",
@@ -31,7 +31,7 @@
     {
       "consumers": [
         "src/unity_resolver.py:307",
-        "src/unity_generator.py:2511",
+        "src/unity_generator.py:2520",
         "src/atom_bindings.py:362"
       ],
       "producer": "UnityScript.atoms",
@@ -136,7 +136,7 @@
       "provenance": [
         "src/atom_bindings.py:362",
         "src/atom_bindings.py:528",
-        "src/unity_generator.py:2511",
+        "src/unity_generator.py:2520",
         "templates/unity/GameSequencer.cs.j2:12",
         "templates/unity/scene.unity.j2:1282"
       ],

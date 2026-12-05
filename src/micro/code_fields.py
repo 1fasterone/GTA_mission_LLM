@@ -1718,7 +1718,12 @@ def lint_method(m: CodeMethod, *, taken_names: set[str],
 
 # Namespaces a generated MonoBehaviour can legitimately `using`. Models put TYPE
 # names here too (`using UnityEngine.AudioSource;` → CS0138, hit live on the
-# SunsetDriftKingdom beta run), so anything outside this allowlist is dropped.
+# SunsetDriftKingdom beta run), so a micro's own lint drops anything outside
+# this allowlist. The set is NOT exhaustive: where Roslyn can judge a using
+# against the Unity reference profile (rule 1 of unity_authored_reject, which
+# covers composed micros and Step 6's custom scripts), only a proven type or an
+# absent namespace is dropped, and this set only names the package namespaces
+# the profile may lack.
 _KNOWN_NAMESPACES = {
     "System", "System.Collections", "System.Collections.Generic", "System.Linq",
     "System.Text", "System.IO", "System.Threading.Tasks",
@@ -1924,24 +1929,34 @@ def usings_for_declared_types(types) -> "list[str]":
     return out
 
 
+def using_namespace(raw: object) -> str:
+    """The dotted name an `extra_usings` entry renders as, or "" if it is none.
+
+    Accepts `X.Y.Z`, `using X.Y.Z` and a trailing `;`. Shared by `lint_usings`
+    and rule 1 of unity_authored_reject, so Roslyn judges the name Step 6
+    renders.
+    """
+    s = str(raw).strip().rstrip(";").strip()
+    if s.startswith("using "):
+        s = s[len("using "):]
+    return s if re.match(r"^[\w][\w.]*$", s) else ""
+
+
 def lint_usings(usings: list[str], *, already_in_template: set[str],
                 allowed: set[str] | frozenset[str] | None = None) -> list[str]:
     """Dedupe, drop template-emitted entries, keep stable order.
 
     `allowed` (e.g. _KNOWN_NAMESPACES for Unity) additionally drops anything
     outside the set — models put TYPE names in usings (`UnityEngine.AudioSource`
-    → CS0138). None = permissive (the GTA domain allows arbitrary mod namespaces).
+    → CS0138). None = permissive (the GTA domain allows arbitrary mod
+    namespaces; Unity custom scripts leave the verdict to Roslyn, see
+    `lint_extensible`'s `known_namespaces_only`).
     """
     out: list[str] = []
     seen: set[str] = set()
     for raw in usings:
-        s = str(raw).strip().rstrip(";").strip()
+        s = using_namespace(raw)
         if not s:
-            continue
-        # Accept either "X.Y.Z" or "using X.Y.Z" forms.
-        if s.startswith("using "):
-            s = s[len("using "):]
-        if not re.match(r"^[\w][\w.]*$", s):
             continue
         if allowed is not None and s not in allowed:
             console.print(f"  [yellow]FIX[/]  dropped non-namespace using {s!r}")
@@ -3727,11 +3742,24 @@ def lint_extensible(schema: _ExtensibleLike, *,
                     hoist_field_inits: bool = False,
                     known_virtual_methods: "frozenset[str]" = frozenset(),
                     template_field_types: "dict[str, str] | None" = None,
-                    template_readonly_names: "frozenset[str]" = frozenset()) -> _ExtensibleLike:
+                    template_readonly_names: "frozenset[str]" = frozenset(),
+                    known_namespaces_only: bool = True) -> _ExtensibleLike:
     """
     Run the full defensive lint over every `extra_*` field of an extensible
     schema, in place. Mirrors the controller's hand-written pass so every
     generator gets identical, battle-tested cleaning for free.
+
+    `known_namespaces_only` drops every `extra_usings` entry outside
+    `_KNOWN_NAMESPACES`. That set is not exhaustive (`System.Text.
+    RegularExpressions` is real and outside it), so a caller whose usings
+    Roslyn judges passes False: Step 6's custom scripts
+    (`unity_generator.normalize_custom_script`), whose usings rule 1 of
+    `unity_authored_reject` judges against the Unity reference profile. The
+    usings are then only deduped and template-filtered here. Micros keep the
+    default, and it never reaches their authored usings under compose:
+    `MicroComposer._resolve` runs `default_fix` with `extra_usings` empty and
+    restores them verbatim afterwards. Only the standalone micro command
+    (`MicroPipeline.run`) still drops by the allowlist.
 
     `hoist_field_inits` is the caller's assertion that its template actually
     RENDERS `awake_extra` — only then can a CS0236 initializer be re-homed
@@ -3765,8 +3793,9 @@ def lint_extensible(schema: _ExtensibleLike, *,
     see `find_readonly_property_misuse`). An assignment into one of these is
     refused outright (CS0200) rather than left broken. Defaults to empty.
     """
-    schema.extra_usings = lint_usings(schema.extra_usings, already_in_template=template_usings,
-                                      allowed=_KNOWN_NAMESPACES)
+    schema.extra_usings = lint_usings(
+        schema.extra_usings, already_in_template=template_usings,
+        allowed=_KNOWN_NAMESPACES if known_namespaces_only else None)
     # BEFORE lint_fields: a field the model filed as a method has to reach the
     # field channel while that channel's own repair pass can still run on it.
     schema.extra_fields, schema.extra_methods = _split_field_shaped_methods(

@@ -1932,6 +1932,14 @@ def normalize_custom_script(s: UnityScript, scripts: "list[UnityScript]") -> Non
     (`UnityProjectGenerator.generate`) and the custom-script compiler check
     (`unity_authored_check`) both call, so a proposal is judged as exactly the
     source that will ship. Mutates `s` in place.
+
+    `extra_usings` are deduped here, never judged: `_KNOWN_NAMESPACES` is not
+    exhaustive, so dropping what lies outside it cost a script its
+    `System.Text.RegularExpressions` and its `Regex` code. Rule 1 of
+    `unity_authored_reject` judges them against the Unity reference profile,
+    and `prepare_scripts` drops what it proved a type or absent before this
+    runs. Without that verdict they ship, named loudly (the record's
+    `unverified`, or `unjudged_script_usings` at Step 6).
     """
     # hoist_field_inits: CustomBehaviour.cs.j2 renders awake_extra
     # (and emits an Awake() whenever it is non-empty), so an
@@ -1941,7 +1949,8 @@ def normalize_custom_script(s: UnityScript, scripts: "list[UnityScript]") -> Non
     # rather than dropped to a null the scene never assigns.
     lint_extensible(s, reserved_fields=set(),
                     template_usings={"UnityEngine"},
-                    hoist_field_inits=True)
+                    hoist_field_inits=True,
+                    known_namespaces_only=False)
     # R0: collaborator erasers (invented namespace/stub/constructor/
     # find filters, wrong-arity GetComponent strips, undeclared
     # self-call/condition/foreach filters) are retired. Their
@@ -2557,6 +2566,11 @@ class UnityProjectGenerator:
         # compiles exactly what this method writes.
         _stub_known_types = stub_known_types(schema, composed_units)
         prepare_scripts(schema)
+        # Here, not in prepare_scripts: the Step 3.5 correction oracle runs
+        # that on copies with no record, and would repeat this per check.
+        from .unity_authored_reject import unjudged_script_usings
+        for message in unjudged_script_usings(schema):
+            _log.warning(message)
 
         # ── Entity behavior reconciliation ────────────────────────────────────
         # `behavior` must name a class that actually exists or AddComponent
