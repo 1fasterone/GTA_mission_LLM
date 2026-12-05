@@ -145,8 +145,7 @@ $run = $results."test-run"
 # 3 R3 + 3 Slice 4 cases, one R4 case per reload shooter plus no-provider, one
 # per cycle shooter plus no-provider, one per grenade thrower plus no-provider,
 # one per melee attacker plus no-provider, then 4 entity-trigger cases.
-$expectedPassed = 6 + $reloadShooters.Count + 1 + $cycleShooters.Count + 1 + $grenadeShooters.Count + 1 +
-    $meleeAttackers.Count + 1 + 4
+$expectedPassed = 6 + $reloadShooters.Count + 1 + $cycleShooters.Count + 1 + $grenadeShooters.Count + 1 + $meleeAttackers.Count + 1 + 4
 if ($playExit -ne 0 -or [int]$run.failed -ne 0 -or [int]$run.passed -lt $expectedPassed) {
     throw ("Firing-provider Play Mode tests failed. Exit=$playExit Passed=$($run.passed) " +
         "Failed=$($run.failed) Log=$playLog Results=$testResults")
