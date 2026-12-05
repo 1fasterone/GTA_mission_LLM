@@ -490,8 +490,10 @@ the melee cooldown keeps one owner. Before R4 the input checked the cooldown
 itself and called a private `TryMeleeAttack()` that did not refuse, so an atom
 calling it would have skipped the cooldown. The strike also stopped at the
 first collider in reach that was not the attacker's own object, receiver or
-not, and the 2D overlap was centered on the attacker. A failing Play Mode test
-proved both on main before the fix (`docs/REPO_DRIFT_REMEDIATION.md`, "R4
+not, and the 2D overlap was centered on the attacker. Review of #326 found a
+third: the overlap still reaches half a range behind the attacker, and a
+receiver there was struck before one ahead. A failing Play Mode test proved
+each before its fix (`docs/REPO_DRIFT_REMEDIATION.md`, "R4
 progress: MeleeAttack").
 
 ```mermaid
@@ -501,7 +503,7 @@ flowchart LR
   resolve --> gate[IMeleeProvider.TryMeleeAttack on the Player]
   gate -->|CoolingDown| refuse[MeleeResult, nothing changed]
   gate --> strike[MeleeStrike: overlap ahead, along the facing in 2D]
-  strike --> receiver[each collider's damage receiver; skip none, skip the attacker]
+  strike --> receiver[each collider's damage receiver; skip none, the attacker, and wholly behind]
   receiver -->|nearest| hit[TakeDamage once: Struck]
   receiver -->|none| miss[Missed, cooldown still restarted]
 ```
@@ -511,11 +513,11 @@ flowchart LR
 | Contract | `MeleeProvider.cs.j2`; `src/melee_provider.py` | `MeleeResult` (Struck, Missed, CoolingDown, NoProvider), `IMeleeProvider.TryMeleeAttack()`, `MeleeProviders.MeleePlayer()` on the Player resolver |
 | Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE)`, mode `shared_melee_provider`. No consumer changed: the micro, bindings, generator and audit already loop over the registry |
 | Implementer | `Controller.cs.j2` with the `melee_attack` ability (`provides_contract`) | `TryMeleeAttack()` refuses CoolingDown (`Time.time < _lastMeleeTime + meleeCooldown`), otherwise restarts the cooldown and is the only caller of `MeleeStrike()`. Only the gate writes `_lastMeleeTime` |
-| Strike | `MeleeStrike()`, `StrikeReceiver()`, `ReceivesDamage()` | Syncs transforms and overlaps ahead of the attacker (3D along `transform.forward`, 2D along `_facing` on 2d_fighting and +x elsewhere). Each collider's receiver is resolved by `GrenadeFuse`'s rule (the nearest object, itself or an ancestor, with a `TakeDamage` method); a collider with none is skipped, and the attacker is never struck in either direction of the hierarchy. The receiver whose collider bounds lie nearest the attacker gets `TakeDamage` once |
+| Strike | `MeleeStrike()`, `StrikeReceiver()`, `ReceivesDamage()` | Syncs transforms and overlaps ahead of the attacker (3D along `transform.forward`, 2D along `_facing` on 2d_fighting and +x elsewhere). A collider whose bounds lie wholly behind the attacker along that facing is skipped, though the overlap reaches it. Each collider's receiver is resolved by `GrenadeFuse`'s rule (the nearest object, itself or an ancestor, with a `TakeDamage` method); a collider with none is skipped, and the attacker is never struck in either direction of the hierarchy. The receiver whose collider bounds lie nearest the attacker gets `TakeDamage` once |
 | Melee input | `Update`: `if (meleeDown) TryMeleeAttack();` | Both input backends read V; the input does not check the cooldown itself |
 | Lowerer | `src/atoms/backends/unity.py:_melee_attack` | Emits only `MeleeProviders.MeleePlayer()`; `NoProvider` is a logged error with its remedy, `CoolingDown` a logged warning. `Struck` and `Missed` both swung and log nothing |
 | Typed binding | `AtomBinding.runtime_provider` | `{contract: IMeleeProvider, host: Player, implementer}`. A shooting or grenade controller is not a melee implementer: `MeleeAttack` with such a Player warns and gets a contract-only `MeleeProvider.cs` |
-| Ownership audit | `unity:AtomDef:MeleeAttack`, `shared_melee_provider` | Built by the same `_provider_connection` helper. The seam also requires the gate's cooldown refusal and the strike's `StrikeReceiver(c.gameObject)` lookup |
+| Ownership audit | `unity:AtomDef:MeleeAttack`, `shared_melee_provider` | Built by the same `_provider_connection` helper. The seam also requires the gate's cooldown refusal, the strike's `StrikeReceiver(c.gameObject)` lookup and its `if (inFront < 0f) continue;` skip |
 
 Per-variant coverage is the firing and grenade split again: the twelve variants
 that render `Controller.cs.j2` keep `melee_attack`. The vehicles and pointer
@@ -530,9 +532,11 @@ Decisions:
 - **The cooldown is a timestamp.** `_lastMeleeTime`, like the firing gate's
   `_lastFireTime`, replaces the `_meleeCooldown` countdown `Update` decremented,
   so the gate's cooldown runs out whether or not `Update` runs.
-- **One target, the nearest receiver.** A melee swing strikes one body, as
-  before; "nearest" is measured from the attacker to each receiver's collider
-  bounds. Receiver resolution is `GrenadeFuse`'s, copied into the controller as
+- **One target, the nearest receiver in front.** A melee swing strikes one
+  body, as before; "nearest" is measured from the attacker to each receiver's
+  collider bounds, among those not wholly behind the attacker. The test is a
+  half-space on the bounds' farthest point along the facing, not a cone: the
+  overlap's center and radius are unchanged from before R4. Receiver resolution is `GrenadeFuse`'s, copied into the controller as
   private helpers. A shared script would add a global type name beside
   LLM-authored classes; a test pins the two copies equal.
 - **Missed is not a refusal.** It restarts the cooldown and the atom logs
@@ -552,7 +556,8 @@ and its mutations, per-variant Roslyn compiles), and the Play Mode acceptance.
 the lowered atom, hosted by the generated `DojoBehavior`
 (`entities[Dojo].atoms` = `[MeleeAttack, Despawn self]`), and through the gate,
 with a floor, a sword under the attacker, the attacker's own `TakeDamage`, a
-near enemy, a rig and an enemy behind in reach. Only the near enemy is struck,
+near enemy, a rig and an enemy 0.5 m behind (in reach, and nearer than the
+enemy ahead). Only the near enemy is struck,
 CoolingDown is refused through the gate, the resolver and the atom, the rig's
 root is struck once, a Missed swing logs nothing, and neither the attacker nor
 the enemy behind is ever struck. The no-provider case covers no Player, a

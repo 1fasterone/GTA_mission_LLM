@@ -9,7 +9,8 @@ using UnityEngine.TestTools;
 /// variant that implements the provider, the gate owns the cooldown, and a
 /// swing strikes the nearest damage receiver in reach ahead of the attacker: a
 /// collider with no receiver (the floor, the attacker's own sword) never
-/// absorbs it, and the attacker is never struck. This test is hand-written;
+/// absorbs it, a receiver behind the attacker is never struck though the
+/// overlap reaches it, and the attacker is never struck. This test is hand-written;
 /// every runtime class it drives (one Melee* attacker per melee variant, with
 /// the melee_attack ability and no gun or grenades; MeleeProvider; the
 /// DojoBehavior that hosts the lowered MeleeAttack atom; one Reload* shooter and
@@ -167,13 +168,18 @@ public sealed class MeleeProviderPlayModeTests
         Vector3 chest = Vector3.up * 0.5f;
         MeleeDamageProbe near = MakeProbe("NearEnemy", twoD, ahead * 1.0f + chest);
         MeleeDamageProbe rig = MakeRig("RigEnemy", twoD, ahead * 1.8f + chest);
-        MeleeDamageProbe behind = MakeProbe("BehindEnemy", twoD, -ahead * 1.2f + chest);
+        // Behind the attacker, inside the overlap's reach and nearer than the
+        // enemy ahead: out of the swing all the same.
+        MeleeDamageProbe behind = MakeProbe("BehindEnemy", twoD, -ahead * 0.5f + chest);
         yield return null;
 
         // The atom swings once through the one gate and strikes the nearest
-        // receiver: past the floor and the sword, not the rig behind it.
+        // receiver ahead: past the floor and the sword, not the enemy behind,
+        // not the rig past the near enemy.
         yield return RunMeleeAtom();
         float swungAt = Time.time;
+        Assert.AreEqual(0f, behind.received,
+            "The swing of " + attackerClass + " struck an enemy within reach behind it.");
         Assert.AreEqual(MeleeDamage, near.received, 0.001f,
             "The MeleeAttack atom did not strike the nearest enemy of " + attackerClass + ".");
         Assert.AreEqual(1, near.hits, "One swing struck one enemy more than once.");
@@ -206,8 +212,9 @@ public sealed class MeleeProviderPlayModeTests
         Assert.AreEqual(1, rig.hits, "The swing struck one body once per collider.");
         float rigDamage = rig.received;
 
-        // Nothing left ahead but the floor and the sword: the gate swings and
-        // misses, and the atom's miss is not a refusal, so it logs nothing.
+        // Nothing left ahead but the floor and the sword (the enemy behind is
+        // still in reach): the gate swings and misses, and the atom's miss is
+        // not a refusal, so it logs nothing.
         Object.Destroy(rig.gameObject);
         yield return WaitOutCooldown(swungAt);
         Assert.AreEqual(MeleeResult.Missed, provider.TryMeleeAttack());
@@ -236,12 +243,13 @@ public sealed class MeleeProviderPlayModeTests
         if (attackerClass == "Melee2dFighting")
         {
             // The fighter swings the way it faces: turned to -x, the enemy that
-            // stood behind it is in front, and one at +x is behind.
+            // stood behind it is in front, and one at +x, nearer and in reach,
+            // is behind.
             var facing = attacker.GetType().GetField(
                 "_facing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             Assert.IsNotNull(facing, "Melee2dFighting tracks no _facing.");
             facing.SetValue(attacker, -1f);
-            MeleeDamageProbe right = MakeProbe("RightEnemy", true, Vector3.right * 1.2f + chest);
+            MeleeDamageProbe right = MakeProbe("RightEnemy", true, Vector3.right * 0.4f + chest);
             yield return WaitOutCooldown(swungAt);
             Assert.AreEqual(MeleeResult.Struck, provider.TryMeleeAttack());
             Assert.AreEqual(MeleeDamage, behind.received, 0.001f,

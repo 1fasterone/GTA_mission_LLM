@@ -7,8 +7,12 @@ IGrenadeProvider. Before R4 the V key checked the cooldown itself and called a
 private strike that did not refuse, so an atom calling it would have skipped
 the cooldown. The strike also stopped at the first collider in reach whether
 or not it took damage (the floor, the attacker's own sword), and a 2D swing was
-centered on the attacker, so it struck behind it. The public gate now owns the
-cooldown and strikes the nearest damage receiver ahead, never the attacker.
+centered on the attacker, so it struck behind it. Review of #326 found the
+next gap: the overlap, centered half a range ahead with a full-range radius,
+still reached half a range behind the attacker in 2D and 3D, and "nearest"
+preferred a receiver there. The public gate now owns the cooldown and strikes
+the nearest damage receiver in front, never one wholly behind, never the
+attacker.
 
 Every schema and controller below is engineer-authored test data, never
 Pipeline LLM output. Coverage is per controller variant: each variant whose
@@ -165,9 +169,10 @@ def test_melee_input_and_melee_atom_reach_one_gate(tmp_path, variant):
 
 @pytest.mark.parametrize("variant", MELEE_VARIANTS)
 def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
-    """Regression for the two defects the red Play Mode run proved on main:
-    the strike broke after the first collider whatever it was, and a 2D swing
-    was centered on the attacker."""
+    """Regression for the defects the red Play Mode runs proved: on main the
+    strike broke after the first collider whatever it was, and a 2D swing was
+    centered on the attacker; on #326's first commit a receiver within reach
+    behind the attacker, in 2D or 3D, was struck before one ahead."""
     controller = _controller(tmp_path, variant)
     strike = _method(controller, ROUTINE)
     assert "break;" not in strike
@@ -178,6 +183,9 @@ def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
         "if (receiver.transform.IsChildOf(transform)",
         "|| transform.IsChildOf(receiver.transform)) continue;",
         "Vector3 offset = c.bounds.ClosestPoint(origin) - origin;",
+        "Bounds box = c.bounds;",
+        "float inFront = Vector3.Dot(box.center - origin, ahead)",
+        "if (inFront < 0f) continue;",
         "if (offset.sqrMagnitude < nearest)",
         "if (target == null) return false;",
         'target.SendMessage("TakeDamage", meleeDamage, SendMessageOptions.DontRequireReceiver);',
@@ -187,15 +195,21 @@ def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
     assert strike.count('SendMessage("TakeDamage"') == 1
     two_d = variant.startswith("2d_")
     facing = "_facing" if variant == "2d_fighting" else "1f"
+    # The half-space test is the box's farthest extent along the facing: a
+    # collider straddling the attacker's plane is in front at any angle.
+    for axis in ("x", "y", "z"):
+        assert f"Mathf.Abs(ahead.{axis}) * box.extents.{axis}" in strike
     if two_d:
+        assert f"Vector3 ahead = Vector3.right * {facing};" in strike
         assert "Physics2D.SyncTransforms();" in strike
-        assert f"+ Vector2.right * ({facing} * meleeRange * 0.5f);" in strike
+        assert "Vector2 center = (Vector2)(origin + ahead * (meleeRange * 0.5f));" in strike
         assert "Physics2D.OverlapCircleAll(center, meleeRange);" in strike
         assert "OverlapCircleAll(transform.position" not in strike
         assert "offset.z = 0f;" in strike
     else:
+        assert "Vector3 ahead = transform.forward;" in strike
         assert "Physics.SyncTransforms();" in strike
-        assert ("Physics.OverlapSphere(origin + transform.forward * meleeRange * 0.5f, "
+        assert ("Physics.OverlapSphere(origin + ahead * (meleeRange * 0.5f), "
                 "meleeRange);") in strike
         assert "offset.z = 0f;" not in strike
 
@@ -584,6 +598,14 @@ def test_a_strike_without_the_receiver_rule_loses_the_seam(tmp_path, monkeypatch
                         "GameObject receiver = c.gameObject;")[1]
     assert gap is not None
     assert "lacks 'GameObject receiver = StrikeReceiver(c.gameObject);'" in gap
+
+
+def test_a_strike_that_reaches_behind_loses_the_seam(tmp_path, monkeypatch):
+    """#326's first commit: the overlap reached half a range behind the
+    attacker, and nothing skipped a receiver there."""
+    gap = _mutated_seam(tmp_path, monkeypatch, "if (inFront < 0f) continue;", "")[1]
+    assert gap is not None
+    assert "lacks 'if (inFront < 0f) continue;'" in gap
 
 
 def test_report_rows_are_derived_not_copied():

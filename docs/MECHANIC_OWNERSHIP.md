@@ -97,9 +97,9 @@ fails validation too: every representative route has a provider.
   owner (`ControllerPipeline`). Its seam requires the input to call the gate,
   the gate to refuse CoolingDown itself, `MeleeStrike()` to be reached from
   exactly one call site inside `TryMeleeAttack()`, and the strike to resolve
-  each collider's damage receiver: an input that checks the cooldown or strikes
-  directly, or a strike that lets any collider absorb the swing, loses the
-  seam.
+  each collider's damage receiver and skip one wholly behind the attacker: an
+  input that checks the cooldown or strikes directly, or a strike that lets any
+  collider absorb the swing or reaches behind the attacker, loses the seam.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

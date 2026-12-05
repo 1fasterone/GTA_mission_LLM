@@ -2158,22 +2158,25 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     }
 
     /// <summary>One swing ahead of the attacker: TakeDamage, once, to the
-    /// nearest damage receiver in reach. A collider with no receiver (the
-    /// floor, a wall, the attacker's own sword) never absorbs the swing, and
-    /// the attacker is never struck. Only TryMeleeAttack() calls it.</summary>
+    /// nearest damage receiver in reach in front of it. A collider with no
+    /// receiver (the floor, a wall, the attacker's own sword) never absorbs
+    /// the swing, one lying wholly behind the attacker is out of it, and the
+    /// attacker is never struck. Only TryMeleeAttack() calls it.</summary>
     private bool MeleeStrike()
     {
         Vector3 origin = transform.position;
 {% if variant.startswith("2d_") %}
+        // The way the attacker faces{{ ": _facing" if variant == "2d_fighting" else ": +x" }}.
+        Vector3 ahead = Vector3.right * {{ "_facing" if variant == "2d_fighting" else "1f" }};
         // Count colliders moved since the last physics step where they are now.
         Physics2D.SyncTransforms();
-        Vector2 center = (Vector2)origin
-            + Vector2.right * ({{ "_facing" if variant == "2d_fighting" else "1f" }} * meleeRange * 0.5f);
+        Vector2 center = (Vector2)(origin + ahead * (meleeRange * 0.5f));
         Collider2D[] hits = Physics2D.OverlapCircleAll(center, meleeRange);
 {% else %}
+        Vector3 ahead = transform.forward;
         // Count colliders moved since the last physics step where they are now.
         Physics.SyncTransforms();
-        Collider[] hits = Physics.OverlapSphere(origin + transform.forward * meleeRange * 0.5f, meleeRange);
+        Collider[] hits = Physics.OverlapSphere(origin + ahead * (meleeRange * 0.5f), meleeRange);
 {% endif %}
         GameObject target = null;
         float nearest = float.PositiveInfinity;
@@ -2188,6 +2191,15 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% if variant.startswith("2d_") %}
             offset.z = 0f;
 {% endif %}
+            // Only in front: the overlap reaches half a range behind the
+            // attacker, so a collider whose farthest point along the facing
+            // is still behind it is out of the swing.
+            Bounds box = c.bounds;
+            float inFront = Vector3.Dot(box.center - origin, ahead)
+                + Mathf.Abs(ahead.x) * box.extents.x
+                + Mathf.Abs(ahead.y) * box.extents.y
+                + Mathf.Abs(ahead.z) * box.extents.z;
+            if (inFront < 0f) continue;
             if (offset.sqrMagnitude < nearest)
             {
                 nearest = offset.sqrMagnitude;

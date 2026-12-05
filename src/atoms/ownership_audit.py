@@ -306,10 +306,12 @@ _GATE_PROOFS: dict[str, _GateProof] = {
             (_MELEE_TEMPLATE, "public static MeleeResult MeleePlayer()"),
             (_CONTROLLER_TEMPLATE, "if (meleeDown) TryMeleeAttack();"),
             # The gate owns the cooldown, and the strike reaches the nearest
-            # damage receiver: a collider with none never absorbs the swing.
+            # damage receiver in front: a collider with none never absorbs the
+            # swing, and one wholly behind the attacker is out of it.
             (_CONTROLLER_TEMPLATE,
              "if (Time.time < _lastMeleeTime + meleeCooldown) return MeleeResult.CoolingDown;"),
             (_CONTROLLER_TEMPLATE, "GameObject receiver = StrikeReceiver(c.gameObject);"),
+            (_CONTROLLER_TEMPLATE, "if (inFront < 0f) continue;"),
         ),
         gate_signature="public MeleeResult TryMeleeAttack()",
         routine_call="MeleeStrike()",
