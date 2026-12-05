@@ -1758,6 +1758,12 @@ _USING_TRIGGERS: list[tuple[str, str]] = [
     (r"\bUnityEvent\b|\bUnityAction\b",                     "UnityEngine.Events"),
     (r"\bSceneManager\s*\.",                               "UnityEngine.SceneManagement"),
     (r"\bTMP_\w+|\bTextMeshPro",                           "TMPro"),
+    # The mixer types live in UnityEngine.Audio, not in a namespace named after
+    # the type. Hit live on the neon batch, AudioDirectorAudioManager.cs(9):
+    # the model imported `UnityEngine.AudioMixer` (CS0234) for an
+    # `AudioMixerGroup` field. The rejection pass drops that using; this is
+    # what puts the real namespace back.
+    (r"\bAudioMixer(?:Group|Snapshot)?\b",                 "UnityEngine.Audio"),
     (r"\bIEnumerator\b",                                   "System.Collections"),
     (r"\bSpriteAtlas\b",                                   "UnityEngine.U2D"),
     (r"\b(?:Tilemap|TileBase)\b",                          "UnityEngine.Tilemaps"),

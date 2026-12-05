@@ -212,8 +212,11 @@ def test_real_compiler_judges_a_custom_script_in_project_context():
 
 
 def test_final_record_reports_script_defects_with_source_preserved():
-    """The erasers' replacement: a custom script's invented collaborator is a
-    recorded diagnostic and the authored line still ships."""
+    """The erasers' replacement: a custom script's invented collaborator is
+    recorded, never erased. Rule 4 (unity_authored_reject) proves it cannot
+    bind, so the record keeps it under authored_rejections with its original
+    text, the schema keeps the authored line verbatim, and only Step 6's
+    rendering leaves it out (test_unity_authored_reject covers that drop)."""
     from src.unity_authored_check import final_component_record
     from src.unity_compose import MicroComposer, Subsystem
     from src.unity_schema import UnityScript, UnitySchema
@@ -231,11 +234,14 @@ def test_final_record_reports_script_defects_with_source_preserved():
     subs = [Subsystem(kind="health", variant="simple", target="player", name="PlayerHealth")]
     record, warnings = final_component_record(MicroComposer("AuthoredCheck"), subs,
                                               config, schema)
+    rejected = record["authored_rejections"]["rejections"]
+    assert [(r["script"], r["channel"], r["reason"], r["original"]) for r in rejected] == [
+        ("MirrorSpawning", "update_extra", "binding_error", body)]
+    assert "CS0246" in rejected[0]["detail"] and "AntiqueMirror" in rejected[0]["detail"]
     check = record["script_source_check"]
-    assert check["accepted"] is False
-    assert {d["code"] for d in check["diagnostics"]} == {"CS0246"}
+    assert check["accepted"] is True, check["diagnostics"]
     assert record["reference_profile"]["status"] == "resolved"
-    assert any("custom script source" in w for w in warnings)
+    assert any("proven unable to compile" in w for w in warnings)
     assert script.update_extra == body
 
 

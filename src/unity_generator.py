@@ -1983,7 +1983,15 @@ def prepare_scripts(schema: UnitySchema) -> None:
     custom-script compiler check (`unity_authored_check`) share, so the check
     compiles exactly the Assets/Scripts source Step 6 writes. The check runs
     this on a deep copy; Step 6 runs it on the schema it ships.
+
+    First, before any normalizer reads them, it drops the custom-script
+    fragments `schema.meta["component_api_final"]["authored_rejections"]`
+    records as proven unable to compile (unity_authored_reject). The record
+    keeps their original text; nothing is rewritten.
     """
+    from .unity_authored_reject import apply_recorded_script_rejections
+    for message in apply_recorded_script_rejections(schema):
+        _log.warning(message)
     for s in schema.scripts:
         if s.type == "custom":
             normalize_custom_script(s, schema.scripts)
