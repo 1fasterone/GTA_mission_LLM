@@ -626,3 +626,146 @@ def test_a_fragment_is_located_only_where_it_occurs_exactly_once():
     assert _locate(numbered, ["nt _hp = 3;"], True) is None     # not at a token boundary
     assert _locate(numbered, ["Tick();"], False) is None        # twice: never guessed
     assert _locate(numbered, ["Tick();", "Tick();"], False) == (6, 7)
+
+
+# ── custom-script usings: rule 1 is the judge, not Step 6's allowlist ─────────
+# Review of #325: Step 6's custom-script normalizer (`normalize_custom_script`
+# -> `lint_extensible`) dropped every `using` outside `_KNOWN_NAMESPACES`, so a
+# script importing `System.Text.RegularExpressions` lost the import, and rule 4
+# then rejected its `Regex` code as unbound. Engineer-authored fixture.
+
+def _regex_fixture():
+    from src.unity_schema import UnitySchema, UnityScript
+    subs = [Subsystem(kind="health", variant="simple", target="player", name="PlayerHealth")]
+    scripts = [
+        UnityScript(name="CodeLock", type="custom", description="d",
+                    extra_usings=["System.Text.RegularExpressions",
+                                  "UnityEngine.AudioSource",
+                                  "using UnityEngine.ParticleSystem;"],
+                    extra_fields=[{"name": "_code", "type": "string",
+                                   "default": "\"ABC\""}],
+                    extra_methods=[{"signature": "private bool IsCode(string text)",
+                                    "body": "return Regex.IsMatch(text, \"^[A-Z]{3}$\");"}],
+                    update_extra="if (IsCode(_code)) { enabled = false; }"),
+    ]
+    schema = UnitySchema(project_name="RegexUsings", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], scripts=scripts, packages=[])
+    return subs, schema
+
+
+def _prepared(schema, record, composer, subs):
+    from src.unity_compose import drop_owned_scripts
+    from src.unity_generator import (UnityProjectGenerator, prepare_scripts,
+                                     script_render_context, stub_known_types)
+    project = schema.model_copy(deep=True)
+    project.meta["component_api_final"] = record
+    units = composer.plan(subs)
+    project.scripts = drop_owned_scripts(project.scripts, units)
+    known = stub_known_types(project, units)
+    prepare_scripts(project)
+    rendered = UnityProjectGenerator().render_project_scripts(
+        project, script_render_context(project, units), known)
+    by_name = {s.name: s for s in project.scripts}
+    return by_name, rendered
+
+
+@pytest.fixture(scope="module")
+def regex_run():
+    from src.unity_authored_check import final_component_record
+    config = _unity_references()
+    subs, schema = _regex_fixture()
+    composer = MicroComposer("RegexUsings")
+    record, warnings = final_component_record(composer, subs, config, schema)
+    return {"subs": subs, "schema": schema, "composer": composer,
+            "record": record, "warnings": warnings}
+
+
+def test_a_custom_script_namespace_the_profile_resolves_ships_with_its_code(regex_run):
+    record = regex_run["record"]
+    rows = record["authored_rejections"]["rejections"]
+    # Rule 1 judges the name Step 6 renders, so the `using X;` form is caught too.
+    assert [(r["script"], r["channel"], r["original"], r["reason"]) for r in rows] == [
+        ("CodeLock", "extra_usings", "UnityEngine.AudioSource", "unknown_namespace"),
+        ("CodeLock", "extra_usings", "using UnityEngine.ParticleSystem;",
+         "unknown_namespace")]
+    assert all("CS0138" in r["detail"] for r in rows)
+    assert record["authored_rejections"]["binding"]["status"] == "applied"
+    assert record["script_source_check"]["accepted"] is True
+    by_name, rendered = _prepared(regex_run["schema"], record, regex_run["composer"],
+                                  regex_run["subs"])
+    lock = by_name["CodeLock"]
+    assert lock.extra_usings == ["System.Text.RegularExpressions"]
+    assert [m.signature for m in lock.extra_methods] == ["private bool IsCode(string text)"]
+    assert "IsCode(_code)" in lock.update_extra
+    source = next(text for path, text in rendered.items() if path.endswith("CodeLock.cs"))
+    assert "using System.Text.RegularExpressions;" in source
+    assert "using UnityEngine.AudioSource;" not in source
+    assert "using UnityEngine.ParticleSystem;" not in source
+    assert "Regex.IsMatch(text" in source
+
+
+def test_without_the_profile_custom_script_usings_ship_and_are_named(monkeypatch):
+    """Nothing proves a namespace absent without the reference profile, so
+    Step 6 drops none of them, a type named as a namespace included; the
+    record names every one for the Unity Editor gate."""
+    from src.unity_authored_check import final_component_record
+    monkeypatch.setattr("src.unity_authored_check.resolve_references",
+                        lambda _config: ((), {"status": "unavailable",
+                                              "error": "no editor in this test"}))
+    subs, schema = _regex_fixture()
+    composer = MicroComposer("RegexUsings")
+    record, warnings = final_component_record(composer, subs, {}, schema)
+    rejections = record["authored_rejections"]
+    assert all(r["channel"] != "extra_usings" for r in rejections["rejections"])
+    note = next(n for n in rejections["unverified"] if "kept unjudged" in n)
+    for name in ("System.Text.RegularExpressions", "UnityEngine.AudioSource",
+                 "UnityEngine.ParticleSystem"):
+        assert name in note
+    assert note in warnings
+    by_name, _rendered = _prepared(schema, record, composer, subs)
+    assert by_name["CodeLock"].extra_usings == ["System.Text.RegularExpressions",
+                                                "UnityEngine.AudioSource",
+                                                "UnityEngine.ParticleSystem"]
+
+
+def test_step6_dedupes_custom_script_usings_and_never_judges_them():
+    """The custom-script normalizer keeps every dotted name (the `using X;`
+    form normalized), for rule 1 to judge. A micro's own lint keeps the
+    allowlist: compose hands its `default_fix` no authored usings."""
+    from src.micro.code_fields import lint_extensible
+    from src.unity_generator import normalize_custom_script
+    from src.unity_schema import UnityScript
+    usings = ["System.Text.RegularExpressions", "using UnityEngine.AudioSource;",
+              "UnityEngine", "System.Text.RegularExpressions", "static UnityEngine.Mathf"]
+    script = UnityScript(name="CodeLock", type="custom", description="d",
+                         extra_usings=list(usings),
+                         update_extra="if (Regex.IsMatch(\"ABC\", \"^[A-Z]+$\")) { }")
+    normalize_custom_script(script, [script])
+    assert script.extra_usings == ["System.Text.RegularExpressions",
+                                   "UnityEngine.AudioSource"]
+    micro = UnityScript(name="CodeLock", type="custom", description="d",
+                        extra_usings=list(usings))
+    lint_extensible(micro, reserved_fields=set(), template_usings={"UnityEngine"})
+    assert micro.extra_usings == []
+
+
+def test_step6_names_custom_script_usings_no_record_judged():
+    from src.unity_authored_reject import unjudged_script_usings
+    from src.unity_schema import UnitySchema, UnityScript
+    scripts = [UnityScript(name="CodeLock", type="custom", description="d",
+                           extra_usings=["System.Text.RegularExpressions", "System.Linq"]),
+               UnityScript(name="Mover", type="player", description="d",
+                           extra_usings=["UnityEngine.Networking"])]
+    schema = UnitySchema(project_name="NoRecord", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], scripts=scripts, packages=[])
+    messages = unjudged_script_usings(schema)
+    assert len(messages) == 1
+    assert "script/CodeLock" in messages[0]
+    assert "using System.Text.RegularExpressions;" in messages[0]
+    assert "Unity Editor gate" in messages[0]
+    schema.meta["component_api_final"] = {"authored_rejections": {"rejections": []}}
+    assert unjudged_script_usings(schema) == []

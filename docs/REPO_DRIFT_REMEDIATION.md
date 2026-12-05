@@ -201,6 +201,21 @@ and `schema.scripts` keep the Pipeline LLM's text, and
 reason. Micros drop the fragment in `MicroComposer._resolve`. Custom scripts
 drop it in Step 6's `prepare_scripts`, before any normalizer. The Step 3.5
 correction oracle renders without a plan, so the model still sees raw errors.
+
+Rule 1 is the only judge of a custom script's usings. Step 6's
+`normalize_custom_script` used to drop every `using` outside
+`_KNOWN_NAMESPACES`, so a script lost `System.Text.RegularExpressions` and
+rule 4 then rejected its `Regex` code as unbound. It now only dedupes them, and
+rule 1 judges the name Step 6 renders (`using X;` is judged as `X`). With the
+profile, every off-set custom-script using in the saved neon schemas is still
+rejected (`UnityEngine.AudioSource`/`Color`/`Physics` CS0138;
+`UnityEngine.SaveLoad`/`ProBuilder`/`AddressableAssets` CS0234). Without the
+profile none is dropped: the record's `unverified` names them all, and a schema
+with no record (built without compose) gets the names from
+`unjudged_script_usings` at Step 6. The Editor gate then judges them. Micros
+were never affected: compose runs their `default_fix` with `extra_usings` empty
+and restores the authored list verbatim. Only the standalone micro command
+(`MicroPipeline.run`) still drops by allowlist.
 R0's "invented collaborator ships with a recorded diagnostic" now applies only
 to what rule 4 cannot prove.
 
