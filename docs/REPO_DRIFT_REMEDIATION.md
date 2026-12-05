@@ -183,7 +183,7 @@ one. `final_component_record` runs it first, for the pipeline and the
 
 | Rule | Rejected when | Judge |
 | --- | --- | --- |
-| 1 | an `extra_usings` entry outside `_KNOWN_NAMESPACES` (micros and custom scripts) | the known-namespace set; `heal_missing_usings` re-adds what the code needs |
+| 1 | an `extra_usings` entry that names a type (CS0138), or a namespace the Unity reference profile does not declare and that is not a package namespace in `_KNOWN_NAMESPACES` (micros and custom scripts); a namespace outside that set which the profile resolves (`System.Text.RegularExpressions`) ships | Roslyn probe compile against the profile; without it nothing is rejected; `heal_missing_usings` re-adds what the code needs |
 | 2 | a member that collides with the host class's own, an earlier authored one, or the class name | Roslyn's members of a probe render |
 | 3 | a fragment that does not parse alone or spills out of its slot, and any fragment naming a member only a rejected one declared | Roslyn parse of the fragment in its shipping `_inject.j2` text |
 | 4 | a micro or custom-script fragment the full project compilation proves does not bind | Roslyn against the Unity reference profile, diagnostic mapped to one fragment by line span |

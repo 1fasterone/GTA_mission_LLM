@@ -54,25 +54,48 @@ def _shipped(composer: MicroComposer, sub: Subsystem):
     return schema
 
 
-# ── rule 1: usings (no SDK needed) ────────────────────────────────────────────
+# ── rule 1: usings (Roslyn against the Unity reference profile) ──────────────
 
-def test_unknown_usings_are_rejected_and_known_ones_ship():
+def _screen_with_profile(*subsystems: Subsystem) -> tuple[MicroComposer, RejectionPlan]:
+    from src.unity_authored_check import resolve_references
+    from src.unity_component_api import extract_components
+    references, _profile = resolve_references(_unity_references())
+    composer = MicroComposer("RejectFixture")
+    api = extract_components(composer, list(subsystems))
+    composer.component_api = api
+    plan = screen_authored_fragments(composer, list(subsystems), component_api=api,
+                                     references=references)
+    return composer, plan
+
+
+def test_usings_the_profile_proves_absent_are_rejected_and_valid_ones_ship():
+    """`_KNOWN_NAMESPACES` is not the judge. `System.Text.RegularExpressions`
+    and `UnityEngine.Networking` are outside it but real (review of #325), so
+    they ship; a type named as a namespace (CS0138) and a namespace nothing
+    declares (CS0234) are rejected."""
     hud = Subsystem(kind="hud", name="GameHud", options={
-        "extra_usings": ["UnityEngine.UI", "Unity.TextMeshPro"]})
+        "extra_usings": ["UnityEngine.UI", "Unity.TextMeshPro",
+                         "System.Text.RegularExpressions"],
+        "extra_methods": [{"signature": "private bool IsCode(string text)",
+                           "body": "return Regex.IsMatch(text, \"^[A-Z]{3}$\");"}]})
     transition = Subsystem(kind="transition", name="SceneTransition", options={
-        "extra_usings": ["UnityEngine.AudioSource", "UnityEngine.ParticleSystem"]})
-    composer, plan = _screen(hud, transition)
-    assert _rejected(plan) == [
-        ("hud", "extra_usings", "", "unknown_namespace"),
-        ("transition", "extra_usings", "", "unknown_namespace"),
-        ("transition", "extra_usings", "", "unknown_namespace"),
+        "extra_usings": ["UnityEngine.AudioSource", "UnityEngine.ParticleSystem",
+                         "UnityEngine.Networking"]})
+    composer, plan = _screen_with_profile(hud, transition)
+    rows = plan.record()["rejections"]
+    assert [(r["subsystem"]["kind"], r["channel"], r["original"], r["reason"])
+            for r in rows] == [
+        ("hud", "extra_usings", "Unity.TextMeshPro", "unknown_namespace"),
+        ("transition", "extra_usings", "UnityEngine.AudioSource", "unknown_namespace"),
+        ("transition", "extra_usings", "UnityEngine.ParticleSystem", "unknown_namespace"),
     ]
-    assert "Unity.TextMeshPro" not in _shipped(composer, hud).extra_usings
-    assert "UnityEngine.UI" in _shipped(composer, hud).extra_usings
-    assert _shipped(composer, transition).extra_usings == []
-    originals = [r["original"] for r in plan.record()["rejections"]]
-    assert originals == ["Unity.TextMeshPro", "UnityEngine.AudioSource",
-                         "UnityEngine.ParticleSystem"]
+    assert "CS0234" in rows[0]["detail"]
+    assert "CS0138" in rows[1]["detail"] and "CS0138" in rows[2]["detail"]
+    assert _shipped(composer, hud).extra_usings[:2] == ["UnityEngine.UI",
+                                                        "System.Text.RegularExpressions"]
+    assert [m.signature for m in _shipped(composer, hud).extra_methods] == [
+        "private bool IsCode(string text)"]
+    assert _shipped(composer, transition).extra_usings == ["UnityEngine.Networking"]
 
 
 def test_heal_restores_the_mixer_namespace_a_rejected_using_named():
@@ -90,17 +113,22 @@ def test_heal_restores_the_mixer_namespace_a_rejected_using_named():
     assert "UnityEngine.Audio" in schema.extra_usings
 
 
-def test_without_the_sdk_only_usings_are_judged_and_the_gap_is_named(monkeypatch):
+def test_without_the_sdk_nothing_is_rejected_and_the_gap_is_named(monkeypatch):
+    """Nothing can be proven without Roslyn, so nothing is rejected: the
+    authored code ships for the Unity Editor gate and the record names why."""
     monkeypatch.setattr("src.unity_component_api.shutil.which", lambda _name: None)
     spawner = Subsystem(kind="spawner", name="EnemySpawner", options={
         "extra_usings": ["UnityEngine.AudioMixer"],
         "extra_methods": [{"signature": "private Vector3 ResolveSpawnPosition()",
                            "body": "return Vector3.zero;"}]})
     composer, plan = _screen(spawner)
-    assert _rejected(plan) == [("spawner", "extra_usings", "", "unknown_namespace")]
+    assert _rejected(plan) == []
     record = plan.record()
     assert record["status"] == "partial"
-    assert record["unverified"] and "Unity Editor gate" in record["unverified"][0]
+    assert any("Unity Editor gate" in note for note in record["unverified"])
+    assert any("UnityEngine.AudioMixer" in note and "kept unjudged" in note
+               for note in record["unverified"])
+    assert _shipped(composer, spawner).extra_usings == ["UnityEngine.AudioMixer"]
     assert len(_shipped(composer, spawner).extra_methods) == 1
 
 
@@ -335,7 +363,11 @@ def test_final_record_carries_the_rejections_and_warns(roslyn, monkeypatch):
     record, warnings = final_component_record(composer, subs, {}, None)
     assert composer.authored_rejections is not None
     rejections = record["authored_rejections"]["rejections"]
-    assert len(rejections) == 6
+    # Five shapes need only the SDK; hud's `Unity.TextMeshPro` needs the
+    # reference profile this test withholds, so it is kept and named.
+    assert len(rejections) == 5
+    assert any("Unity.TextMeshPro" in note
+               for note in record["authored_rejections"]["unverified"])
     assert any("proven unable to compile" in w for w in warnings)
 
 

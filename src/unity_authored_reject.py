@@ -10,8 +10,11 @@ such a fragment.
 
 This pass REJECTS those fragments and never rewrites one:
 
-1. `extra_usings` outside `_KNOWN_NAMESPACES` (CS0234/CS0138). The namespace
-   the code really needs is re-added from its content by
+1. An `extra_usings` entry Roslyn proves names no namespace the project has:
+   a type (CS0138), or a name the Unity reference profile does not declare
+   that is not a package namespace in `_KNOWN_NAMESPACES` (CS0246/CS0234).
+   A namespace outside that set which the profile resolves ships. The
+   namespace the code really needs is re-added from its content by
    `heal_missing_usings`, the non-destructive pass compose already runs.
 2. A field or method whose identity collides with a member the rendered host
    class declares, or with an earlier authored member (CS0102/CS0111/CS0663),
@@ -338,14 +341,69 @@ def _fragments(schema: Any, structural: Mapping[str, list]) -> list[_Fragment]:
 
 # ── rule 1: usings ────────────────────────────────────────────────────────────
 
-def _reject_unknown_usings(unit: _Unit) -> None:
-    for fragment in unit.live(USING_CHANNEL):
-        name = str(fragment.value)
-        if name not in _KNOWN_NAMESPACES:
+_USING_PROBE = "authored-reject/usings.cs"
+_TYPE_NOT_NAMESPACE = "CS0138"
+_ABSENT_NAMESPACE_CODES = frozenset({"CS0246", "CS0234"})
+
+
+def _reject_invalid_usings(units: Sequence[_Unit], component_api: Any,
+                           references: Sequence[Any]) -> list[str]:
+    """Rule 1: reject a `using` Roslyn proves names no namespace this project has.
+
+    `_KNOWN_NAMESPACES` is not the judge: a namespace outside it that the Unity
+    reference profile resolves (`System.Text.RegularExpressions`,
+    `UnityEngine.Networking` ...) is valid and ships. One probe compilation
+    holds a `using` line for every authored namespace outside the known set:
+
+    - CS0138: it names a type, not a namespace (`UnityEngine.AudioMixer`).
+    - CS0246/CS0234: the Unity engine, the BCL and the configured package
+      assemblies do not declare it, and it is not one of the package
+      namespaces in `_KNOWN_NAMESPACES` (`Unity.TextMeshPro`).
+
+    A namespace the profile resolves is kept. Without the SDK or the profile
+    nothing is proven, so every authored `using` is kept and the gap is
+    returned as a note. Limit: a package outside `_KNOWN_NAMESPACES` that the
+    project's manifest installs (`com.unity.postprocessing`) is not in the
+    profile unless `component_api.package_assemblies` supplies it.
+    """
+    candidates = sorted({str(f.value) for unit in units for f in unit.live(USING_CHANNEL)
+                         if str(f.value) not in _KNOWN_NAMESPACES})
+    if not candidates:
+        return []
+    if component_api is None or not references:
+        return [f"{len(candidates)} authored `using` namespace(s) outside the known set "
+                f"kept unjudged ({', '.join(candidates)}): proving a namespace absent "
+                "needs the Unity reference profile; the Unity Editor gate judges them"]
+    from .unity_component_check import check_candidate
+    probe = "".join(f"using {name};\n" for name in candidates)
+    try:
+        check = check_candidate(component_api, {_USING_PROBE: probe},
+                                references=tuple(references))
+    except ComponentApiError as exc:
+        return [f"authored `using` check unavailable ({exc}); "
+                f"{', '.join(candidates)} kept for the Unity Editor gate"]
+    invalid: dict[str, dict] = {}
+    for diagnostic in check.errors:
+        line = int(diagnostic.get("line") or 0)
+        code = str(diagnostic.get("code") or "")
+        if (diagnostic.get("path") == _USING_PROBE and 1 <= line <= len(candidates)
+                and (code == _TYPE_NOT_NAMESPACE or code in _ABSENT_NAMESPACE_CODES)):
+            invalid.setdefault(candidates[line - 1], diagnostic)
+    for unit in units:
+        for fragment in unit.live(USING_CHANNEL):
+            found = invalid.get(str(fragment.value))
+            if found is None:
+                continue
+            name = str(fragment.value)
+            proof = (f"names a type, not a namespace ({found['code']})"
+                     if found.get("code") == _TYPE_NOT_NAMESPACE else
+                     f"names no namespace the Unity reference profile declares "
+                     f"({found['code']}: {found.get('message')}) and no package "
+                     "namespace this pipeline installs")
             unit.reject(fragment, "unknown_namespace",
-                        f"`using {name};` names no namespace this project compiles "
-                        "against (CS0234/CS0138 in the Editor); heal_missing_usings "
-                        "re-adds the namespace the code needs from its content")
+                        f"`using {name};` {proof}; heal_missing_usings re-adds the "
+                        "namespace the code needs from its content")
+    return []
 
 
 # ── rules 2 and 3: Roslyn ─────────────────────────────────────────────────────
@@ -1062,13 +1120,14 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
                               binding_check: bool = False) -> RejectionPlan:
     """Decide, bind and return the rejection plan for `subsystems`.
 
-    Never raises for a missing toolchain: without the pinned SDK only rule 1
-    runs, and the record says rules 2 to 4 are unverified. With
-    `binding_check`, rule 4 runs over the composed micros and, given
-    `schema`, its custom scripts; it needs the fragment-free
-    `component_api` and the Unity reference profile (`references`), and is
-    recorded as not run without them. The plan is bound to
-    `composer.authored_rejections`, which `MicroComposer._resolve` applies.
+    Never raises for a missing toolchain: what cannot be proven is kept and
+    named in the record, never rejected. Rules 2 and 3 need the pinned SDK.
+    Rule 1 also needs the fragment-free `component_api` and the Unity
+    reference profile (`references`). With `binding_check`, rule 4 runs over
+    the composed micros and, given `schema`, its custom scripts (rule 1 then
+    covers their usings too); without its inputs it is recorded as not run.
+    The plan is bound to `composer.authored_rejections`, which
+    `MicroComposer._resolve` applies.
     """
     subs = list(subsystems)
     composer.authored_rejections = None        # judge the verbatim restore
@@ -1084,8 +1143,6 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
             unit.structural_names |= _channel_names(items)
         if unit.fragments:
             units.append(unit)
-    for unit in units:
-        _reject_unknown_usings(unit)
     status, unverified = "applied", []
     binding_record: dict[str, Any] = {"status": "not_run"}
     code_units = [u for u in units if any(f.channel != USING_CHANNEL for f in u.fragments)]
@@ -1097,13 +1154,35 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
         status = "partial"
         unverified.append(
             f"authored fragment parse and member-collision checks unavailable "
-            f"({exc}); only unknown usings were rejected, the rest is left to the "
-            "Unity Editor gate")
+            f"({exc}); left to the Unity Editor gate")
     else:
         for unit in code_units:
             _reject_duplicates(unit)
             _reject_orphaned_references(unit)
-    if binding_check:
+    script_units: list[_Unit] = []
+    binding: _Binding | None = None
+    if binding_check and schema is not None and component_api is not None and references:
+        from .unity_authored_check import AuthoredSourceChecker
+        template_dir = str(((getattr(composer, "_cfg", None) or {}).get("unity_pipeline")
+                            or {}).get("unity_template_dir") or "templates/unity")
+        binding = _Binding(composer=composer, subsystems=subs, schema=schema,
+                           component_api=component_api, references=tuple(references),
+                           template_dir=template_dir)
+        binding.checker = AuthoredSourceChecker(
+            composer=composer, subsystems=subs, component_api=component_api,
+            references=tuple(references), schema=schema, template_dir=template_dir)
+        try:
+            script_units = _script_units(binding, len(subs))
+        except Exception as exc:  # noqa: BLE001 - recorded, never silent
+            status = "partial"
+            binding_record = {"status": "unavailable",
+                              "error": f"{type(exc).__name__}: {exc}"}
+            unverified.append(f"custom scripts could not be screened "
+                              f"({type(exc).__name__}: {exc}); left to the Unity Editor gate")
+            binding = None
+        units.extend(script_units)
+    unverified.extend(_reject_invalid_usings(units, component_api, references))
+    if binding_check and binding_record.get("status") != "unavailable":
         reason = ("the parse and member-collision checks did not run" if status != "applied"
                   else "the final selected component contract is unavailable"
                   if component_api is None
@@ -1114,22 +1193,8 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
             binding_record = {"status": "not_run", "reason": reason}
             unverified.append(f"authored binding check (rule 4) not run: {reason}; binding "
                               "errors are left for the Unity Editor gate")
-        else:
-            from .unity_authored_check import AuthoredSourceChecker
-            template_dir = str(((getattr(composer, "_cfg", None) or {}).get("unity_pipeline")
-                                or {}).get("unity_template_dir") or "templates/unity")
-            binding = _Binding(composer=composer, subsystems=subs, schema=schema,
-                               component_api=component_api, references=tuple(references),
-                               template_dir=template_dir)
-            binding.checker = AuthoredSourceChecker(
-                composer=composer, subsystems=subs, component_api=component_api,
-                references=tuple(references), schema=schema, template_dir=template_dir)
+        elif binding is not None:
             try:
-                script_units = (_script_units(binding, len(subs))
-                                if schema is not None else [])
-                for unit in script_units:
-                    _reject_unknown_usings(unit)
-                units.extend(script_units)
                 _binding_rounds(binding, units, status=status, unverified=unverified)
             except Exception as exc:  # noqa: BLE001 - recorded, never silent
                 # Rejections an earlier round already proved stay rejected.
