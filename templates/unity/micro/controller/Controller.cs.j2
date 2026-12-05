@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -421,7 +421,14 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private float _lastMeleeTime = float.NegativeInfinity;
 {% endif %}
 {% if "primary_attack" in s.abilities %}
-    private float _primaryCooldown;
+    // When the last punch began; the gate refuses until primaryCooldown has
+    // passed. A timestamp, like _lastMeleeTime, so the cooldown runs out
+    // whether or not Update runs.
+    private float _lastPrimaryTime = float.NegativeInfinity;
+    // Seconds until the gate accepts the next punch, 0 when it would. Read
+    // only, so the gate stays the one place that restarts the cooldown;
+    // authored code reads it as it read the countdown field it replaced.
+    private float _primaryCooldown => Mathf.Max(0f, _lastPrimaryTime + primaryCooldown - Time.time);
 {% endif %}
 {% if "secondary_attack" in s.abilities %}
     private float _secondaryCooldown;
@@ -1181,8 +1188,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% endif %}
 {% endif %}
 {% if "primary_attack" in s.abilities %}
-        if (_primaryCooldown > 0f) _primaryCooldown -= Time.deltaTime;
-        if (punchDown && _primaryCooldown <= 0f) TryPrimaryAttack();
+        // Punch input asks the same gate the PrimaryAttack atom does
+        // (IPrimaryAttackProvider).
+        if (punchDown) TryPrimaryAttack();
 {% endif %}
 {% if "secondary_attack" in s.abilities %}
         if (_secondaryCooldown > 0f) _secondaryCooldown -= Time.deltaTime;
@@ -2157,12 +2165,22 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         return MeleeStrike() ? MeleeResult.Struck : MeleeResult.Missed;
     }
 
-    /// <summary>One swing ahead of the attacker: TakeDamage, once, to the
-    /// nearest damage receiver in reach in front of it. A collider with no
-    /// receiver (the floor, a wall, the attacker's own sword) never absorbs
-    /// the swing, one lying wholly behind the attacker is out of it, and the
-    /// attacker is never struck. Only TryMeleeAttack() calls it.</summary>
+    /// <summary>One swing: the melee weapon's strike, its overlap centered
+    /// half its reach ahead. Only TryMeleeAttack() calls it.</summary>
     private bool MeleeStrike()
+    {
+        return StrikeAhead(meleeDamage, meleeRange, meleeRange * 0.5f);
+    }
+{% endif %}
+{% if "melee_attack" in s.abilities or "primary_attack" in s.abilities %}
+    /// <summary>One strike ahead of the attacker: TakeDamage, once, to the
+    /// nearest damage receiver within <paramref name="reach"/> of a point
+    /// <paramref name="centerAhead"/> in front of it. A collider with no
+    /// receiver (the floor, a wall, the attacker's own sword) never absorbs
+    /// the strike, one lying wholly behind the attacker is out of it, and the
+    /// attacker is never struck. Each gate's own strike calls it with that
+    /// attack's damage and reach; nothing else does.</summary>
+    private bool StrikeAhead(float damage, float reach, float centerAhead)
     {
         Vector3 origin = transform.position;
 {% if variant.startswith("2d_") %}
@@ -2170,13 +2188,13 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         Vector3 ahead = Vector3.right * {{ "_facing" if variant == "2d_fighting" else "1f" }};
         // Count colliders moved since the last physics step where they are now.
         Physics2D.SyncTransforms();
-        Vector2 center = (Vector2)(origin + ahead * (meleeRange * 0.5f));
-        Collider2D[] hits = Physics2D.OverlapCircleAll(center, meleeRange);
+        Vector2 center = (Vector2)(origin + ahead * centerAhead);
+        Collider2D[] hits = Physics2D.OverlapCircleAll(center, reach);
 {% else %}
         Vector3 ahead = transform.forward;
         // Count colliders moved since the last physics step where they are now.
         Physics.SyncTransforms();
-        Collider[] hits = Physics.OverlapSphere(origin + ahead * (meleeRange * 0.5f), meleeRange);
+        Collider[] hits = Physics.OverlapSphere(origin + ahead * centerAhead, reach);
 {% endif %}
         GameObject target = null;
         float nearest = float.PositiveInfinity;
@@ -2191,9 +2209,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% if variant.startswith("2d_") %}
             offset.z = 0f;
 {% endif %}
-            // Only in front: the overlap reaches half a range behind the
-            // attacker, so a collider whose farthest point along the facing
-            // is still behind it is out of the swing.
+            // Only in front: the overlap reaches behind the attacker when its
+            // radius exceeds centerAhead, so a collider whose farthest point
+            // along the facing is still behind it is out of the strike.
             Bounds box = c.bounds;
             float inFront = Vector3.Dot(box.center - origin, ahead)
                 + Mathf.Abs(ahead.x) * box.extents.x
@@ -2207,7 +2225,7 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
             }
         }
         if (target == null) return false;
-        target.SendMessage("TakeDamage", meleeDamage, SendMessageOptions.DontRequireReceiver);
+        target.SendMessage("TakeDamage", damage, SendMessageOptions.DontRequireReceiver);
         return true;
     }
 
@@ -2248,24 +2266,25 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 
     // ═══ FIGHTING METHODS ════════════════════════════════════════════════════
 {% if "primary_attack" in s.abilities %}
-    private void TryPrimaryAttack()
+    /// <summary>The one primary-attack gate (IPrimaryAttackProvider). Punch
+    /// input and the PrimaryAttack atom both call it; nothing else calls
+    /// PrimaryStrike(). A refused punch changes no state and names its reason;
+    /// a punch that reaches no receiver is Missed and still restarts the
+    /// cooldown.</summary>
+    public PrimaryAttackResult TryPrimaryAttack()
     {
-        _primaryCooldown = primaryCooldown;
+        if (Time.time < _lastPrimaryTime + primaryCooldown) return PrimaryAttackResult.CoolingDown;
+        _lastPrimaryTime = Time.time;
         SendMessage("PlayAction", "punch_light", SendMessageOptions.DontRequireReceiver);
-{% if variant.startswith("2d_") %}
-        Vector2 __primaryCenter = (Vector2)transform.position
-            + Vector2.right * ({{ "_facing" if variant == "2d_fighting" else "1f" }} * primaryRange * 0.6f);
-        Collider2D[] hits = Physics2D.OverlapCircleAll(__primaryCenter, primaryRange);
-{% else %}
-        Collider[] hits = Physics.OverlapSphere(
-            transform.position + transform.forward * primaryRange * 0.6f, primaryRange);
-{% endif %}
-        foreach (var c in hits)
-        {
-            if (c.gameObject == gameObject) continue;
-            c.SendMessage("TakeDamage", primaryDamage, SendMessageOptions.DontRequireReceiver);
-            break;
-        }
+        return PrimaryStrike() ? PrimaryAttackResult.Struck : PrimaryAttackResult.Missed;
+    }
+
+    /// <summary>One punch: the melee swing's strike with the primary attack's
+    /// damage and reach, its overlap centered 0.6 of its reach ahead as
+    /// before R4. Only TryPrimaryAttack() calls it.</summary>
+    private bool PrimaryStrike()
+    {
+        return StrikeAhead(primaryDamage, primaryRange, primaryRange * 0.6f);
     }
 {% endif %}
 {% if "secondary_attack" in s.abilities %}

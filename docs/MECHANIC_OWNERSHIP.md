@@ -96,10 +96,22 @@ fails validation too: every representative route has a provider.
   from the template classes that implement `IMeleeProvider`. Same helper, same
   owner (`ControllerPipeline`). Its seam requires the input to call the gate,
   the gate to refuse CoolingDown itself, `MeleeStrike()` to be reached from
-  exactly one call site inside `TryMeleeAttack()`, and the strike to resolve
-  each collider's damage receiver and skip one wholly behind the attacker: an
-  input that checks the cooldown or strikes directly, or a strike that lets any
-  collider absorb the swing or reaches behind the attacker, loses the seam.
+  exactly one call site inside `TryMeleeAttack()` and to swing through the
+  shared `StrikeAhead()`, and that strike to resolve each collider's damage
+  receiver and skip one wholly behind the attacker: an input that checks the
+  cooldown or strikes directly, or a strike that lets any collider absorb the
+  swing or reaches behind the attacker, loses the seam.
+- Unity `PrimaryAttack` lowers to `PrimaryAttackProviders.PrimaryAttackPlayer()`,
+  which calls `IPrimaryAttackProvider.TryPrimaryAttack` on the Player: the same
+  gate the controller's `Update` punch (J) input calls (R4, S6). It is the
+  route on the fourth contract, so its mode is `shared_primary_attack_provider`
+  and its owner is read from the template classes that implement
+  `IPrimaryAttackProvider`. Same helper, same owner (`ControllerPipeline`). Its
+  seam requires the input to call the gate, the gate to refuse CoolingDown
+  itself, `PrimaryStrike()` to be reached from exactly one call site inside
+  `TryPrimaryAttack()` and to punch through `StrikeAhead()`, and the melee
+  seam's two strike tokens. A regression in the shared strike therefore costs
+  both routes their seams.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

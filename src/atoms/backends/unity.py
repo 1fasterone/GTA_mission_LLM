@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ... import firing_provider, grenade_provider, melee_provider
+from ... import firing_provider, grenade_provider, melee_provider, primary_attack_provider
 
 
 def _v3(args: dict, x: str = "x", y: str = "y", z: str = "z") -> str:
@@ -528,6 +528,24 @@ def _melee_attack(args: dict) -> str:
         "compose a controller with the melee_attack ability\");\n"
         "else if (_melee != MeleeResult.Struck && _melee != MeleeResult.Missed)\n"
         "    Debug.LogWarning(\"[atom.MeleeAttack] the melee provider refused the attack: \" + _melee);"
+    )
+
+
+def _primary_attack(args: dict) -> str:
+    # R4 (S6): PrimaryAttack owns no attack state. It asks the Player's one
+    # primary-attack provider (IPrimaryAttackProvider.TryPrimaryAttack,
+    # src/primary_attack_provider.py), the same gate the controller's J key
+    # calls, so the punch cooldown has one owner. Struck and Missed both
+    # punched; a refusal changes no state and is reported by its
+    # PrimaryAttackResult, never swallowed.
+    return (
+        f"var _primary = {primary_attack_provider.PRIMARY_ATTACK_CALL};\n"
+        "if (_primary == PrimaryAttackResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.PrimaryAttack] no IPrimaryAttackProvider on the Player: "
+        "compose a controller with the primary_attack ability\");\n"
+        "else if (_primary != PrimaryAttackResult.Struck && _primary != PrimaryAttackResult.Missed)\n"
+        "    Debug.LogWarning(\"[atom.PrimaryAttack] the primary attack provider refused the "
+        "attack: \" + _primary);"
     )
 
 
@@ -1226,6 +1244,7 @@ _SNIPPETS: dict[str, Any] = {
     "CycleWeapon":        _cycle_weapon,
     "ThrowGrenade":       _throw_grenade,
     "MeleeAttack":        _melee_attack,
+    "PrimaryAttack":      _primary_attack,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,
