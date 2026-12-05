@@ -306,7 +306,9 @@ def test_melee_attack_routes_through_the_melee_contract_alone():
         assert provider_contracts.contract_for_atom(atom) is provider_contracts.FIRING
     assert (provider_contracts.contract_for_atom("PrimaryAttack")
             is provider_contracts.PRIMARY_ATTACK)
-    for atom in ("SecondaryAttack", "Interact", "UseItem"):
+    assert (provider_contracts.contract_for_atom("SecondaryAttack")
+            is provider_contracts.SECONDARY_ATTACK)
+    for atom in ("Block", "Interact", "UseItem"):
         assert provider_contracts.contract_for_atom(atom) is None
     melee = provider_contracts.MELEE
     assert (melee.contract, melee.host, melee.host_target, melee.ability) == (
@@ -646,17 +648,17 @@ def test_the_committed_inventories_carry_the_melee_attack_route():
     assert row["mode"] == "shared_melee_provider"
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 19, "executable": 77}
+    assert support["summary"]["unity"] == {"descriptive": 18, "executable": 78}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
     for atom in ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
-                 "PrimaryAttack"):
+                 "PrimaryAttack", "SecondaryAttack"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 19
+    assert len(remaining) == 18
     # The next behaviors in the R4 queue are still baselined.
-    for atom in ("SecondaryAttack", "Interact", "UseItem"):
+    for atom in ("Block", "Interact", "UseItem"):
         assert f"unity:{atom}" in remaining
 
 

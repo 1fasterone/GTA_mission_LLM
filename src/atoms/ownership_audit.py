@@ -242,6 +242,7 @@ _FIRING_TEMPLATE = _contract_template(provider_contracts.FIRING)
 _GRENADE_TEMPLATE = _contract_template(provider_contracts.GRENADE)
 _MELEE_TEMPLATE = _contract_template(provider_contracts.MELEE)
 _PRIMARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.PRIMARY_ATTACK)
+_SECONDARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.SECONDARY_ATTACK)
 # The strike every melee-style gate shares (StrikeAhead in Controller.cs.j2):
 # the nearest damage receiver in front, so a collider with none never absorbs
 # the strike, and one wholly behind the attacker is out of it.
@@ -343,6 +344,25 @@ _GATE_PROOFS: dict[str, _GateProof] = {
         routine_declaration="bool PrimaryStrike()",
         input_name="punch",
     ),
+    # R4 (S6), sixth behavior: the fifth contract, on the same shared strike.
+    "SecondaryAttack": _GateProof(
+        tokens=(
+            (_SECONDARY_ATTACK_TEMPLATE, "SecondaryAttackResult TrySecondaryAttack();"),
+            (_SECONDARY_ATTACK_TEMPLATE,
+             "public static SecondaryAttackResult SecondaryAttackPlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (kickDown) TrySecondaryAttack();"),
+            (_CONTROLLER_TEMPLATE,
+             "if (Time.time < _lastSecondaryTime + secondaryCooldown) "
+             "return SecondaryAttackResult.CoolingDown;"),
+            (_CONTROLLER_TEMPLATE,
+             "return StrikeAhead(secondaryDamage, secondaryRange, secondaryRange * 0.6f);"),
+            *_STRIKE_TOKENS,
+        ),
+        gate_signature="public SecondaryAttackResult TrySecondaryAttack()",
+        routine_call="SecondaryStrike()",
+        routine_declaration="bool SecondaryStrike()",
+        input_name="kick",
+    ),
 }
 
 
@@ -385,8 +405,9 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
 
     R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload,
     CycleWeapon -> TryCycleWeapon, ThrowGrenade -> TryThrowGrenade,
-    MeleeAttack -> TryMeleeAttack and PrimaryAttack -> TryPrimaryAttack the
-    same way. Returns ``(lifecycle_seam, missing_seam, provenance)``. Each
+    MeleeAttack -> TryMeleeAttack, PrimaryAttack -> TryPrimaryAttack and
+    SecondaryAttack -> TrySecondaryAttack the same way. Returns
+    ``(lifecycle_seam, missing_seam, provenance)``. Each
     proof is read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
     shared only if its private routine is reached from exactly one call site,
@@ -730,8 +751,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             template_owner_preserved="ControllerPipeline",
         ),
         # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon, ThrowGrenade,
-        # MeleeAttack and PrimaryAttack: each atom and its player input share
-        # one provider gate.
+        # MeleeAttack, PrimaryAttack and SecondaryAttack: each atom and its
+        # player input share one provider gate.
         *[_provider_connection(atom, contract, baseline,
                                provider_owners[contract.contract])
           for contract in provider_contracts.CONTRACTS
@@ -744,7 +765,8 @@ def _provider_connection(atom: str, contract: provider_contracts.ProviderContrac
                          owners: dict[str, str]) -> dict[str, Any]:
     """The route of one provider-lowered atom, in its contract's mode
     (``shared_firing_provider``, ``shared_grenade_provider``,
-    ``shared_melee_provider``, ``shared_primary_attack_provider``)."""
+    ``shared_melee_provider``, ``shared_primary_attack_provider``,
+    ``shared_secondary_attack_provider``)."""
     from ..atom_bindings import runtime_provider
     from ..micro.controller import provides_contract
 
