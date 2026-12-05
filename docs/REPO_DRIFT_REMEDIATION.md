@@ -38,7 +38,7 @@ Reviewed on main `538b4d3` (2026-12-02).
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
 | S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). 20 baseline entries still name S6; controller stays in `protected_template_owners`. With #326: support audit Unity 76 executable / 20 descriptive, ownership audit 9 `connected_and_owned` / 1 `retired` |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). `PrimaryAttack` lowered through a fourth contract, `IPrimaryAttackProvider.TryPrimaryAttack`, in all 12, striking through the melee swing's shared `StrikeAhead` (branch `claude/r4-s6-primary-attack`, see "R4 progress: PrimaryAttack"). 19 baseline entries still name S6; controller stays in `protected_template_owners`. With PrimaryAttack: support audit Unity 77 executable / 19 descriptive, ownership audit 10 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
 
 Merged since the last review but not mechanics slices, so not in the table:
@@ -75,7 +75,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, 20 remain) one behavior per PR with per-variant advancing tests. `PrimaryAttack` and `SecondaryAttack` share `MeleeAttack`'s shape and come next; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` on `claude/r4-s6-primary-attack`, 19 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` shares `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`) and comes next; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -511,7 +511,76 @@ Evidence (local, this branch):
 
 Not covered: hardware V input in Play Mode (batchmode cannot drive it; the
 `Update -> TryMeleeAttack` call is proven structurally). `PrimaryAttack` and `SecondaryAttack` still break on the first
-collider; they are the next R4 behaviors.
+collider; they are the next R4 behaviors. (`PrimaryAttack`: see the next
+section.)
+
+### R4 progress: PrimaryAttack
+
+Branch `claude/r4-s6-primary-attack`, the fifth S6 behavior, on a fourth
+contract. `unity:PrimaryAttack` left the baseline (19 S6 entries remain). The
+controller stays in `protected_template_owners`.
+
+Before this step, J counted a `_primaryCooldown` down in `Update` and called a
+private `TryPrimaryAttack()` that did not refuse, so an atom calling it would
+have skipped the cooldown. The punch also kept the strike #326 fixed for the
+melee swing, with two of its defects, each proven by a failing Editor probe on
+main's templates (see Evidence):
+
+1. It stopped at the first collider in reach other than the attacker's own
+   object, whether or not that collider took damage. The floor, or a collider
+   on the attacker's own child, absorbed the punch.
+2. Its overlap, centered 0.6 of its reach ahead with a full-reach radius,
+   reaches 0.4 of its reach (0.48 m) behind the attacker, and nothing skipped
+   a receiver there.
+
+| Item | Change |
+| --- | --- |
+| Fourth contract | `IPrimaryAttackProvider` (`PrimaryAttackProvider.cs.j2`, `src/primary_attack_provider.py`): `PrimaryAttackResult` (Struck, Missed, CoolingDown, NoProvider), `TryPrimaryAttack()`, `PrimaryAttackProviders.PrimaryAttackPlayer()`. The punch keeps its own `primary_attack` section, so a punch-only controller needs no gun, grenades or melee weapon. `provider_contracts.CONTRACTS` is now `(FIRING, GRENADE, MELEE, PRIMARY_ATTACK)`; no consumer changed. |
+| One gate | `Controller.cs.j2` makes `public PrimaryAttackResult TryPrimaryAttack()` the gate: it refuses CoolingDown, restarts the cooldown, plays `punch_light`, and is the only caller of `PrimaryStrike()`. The input is `if (punchDown) TryPrimaryAttack();` in both input backends. |
+| Cooldown | A timestamp, `_lastPrimaryTime`, like `_lastMeleeTime`, replaces the `_primaryCooldown` countdown field. `_primaryCooldown` survives as a read-only property (seconds until the gate accepts the next punch), because the Step 3 prompt advertised it: authored reads still compile, a write is CS0200. |
+| One strike | `MeleeStrike()`'s body moved into `StrikeAhead(float damage, float reach, float centerAhead)`, which renders once when `melee_attack` or `primary_attack` is present, beside the receiver helpers. `MeleeStrike()` calls it with the swing's numbers (center 0.5 of its reach ahead, unchanged) and `PrimaryStrike()` with the punch's (center 0.6 ahead, unchanged). Both now reach the nearest damage receiver in front, skip colliders with no receiver and colliders wholly behind, and never strike the attacker. |
+| Lowerer | `_primary_attack` emits only `PrimaryAttackProviders.PrimaryAttackPlayer()`. `NoProvider` is a logged error; CoolingDown is a logged warning; Struck and Missed log nothing. |
+| Vocabulary | `PrimaryAttack` takes no parameters (`damage`, `range` and `cooldown` are the controller's serialized fields). Passed args are named per build in `ignored_args`. Its duration is `instant`: the `duration_param` it declared had no `duration` param. |
+| Step 3 prompt | The controller micro's `SCHEMA_PROMPT` names `_primaryCooldown` as before, now marked read-only. The reserved names gain `_lastprimarytime`, `tryprimaryattack`, `primarystrike` and `strikeahead`, and authored code naming the gate, `_primaryCooldown` or `_lastPrimaryTime` restores the `primary_attack` ability. |
+| Ownership audit | `unity:AtomDef:PrimaryAttack` is `shared_primary_attack_provider` / `connected_and_owned` by `ControllerPipeline`, through a sixth `_GATE_PROOFS` entry. The two strike tokens moved into `_STRIKE_TOKENS`, which both the melee and primary proofs require, and each proof also requires its own `StrikeAhead(...)` call. No new proof code. |
+
+Evidence (local, this branch):
+
+- Red, on main's templates: `I:\UnityAcceptance\PrimaryStrike_red_20261205_000747`
+  compiled 12 punch-only controllers with 0 C# errors. A scratch probe test
+  called the private `TryPrimaryAttack()` by reflection, exactly as J called
+  it. With a floor, a sword under the attacker and an enemy 1 m ahead, all 9
+  3D variants dealt 0 damage (defect 1); in 2D the overlap listed the enemy
+  first, so those 3 passed. With only an enemy 0.3 m behind, all 12 variants
+  struck it (defect 2). Result: 21 of 24 failed. The probe is scratch
+  evidence, not committed; the committed Play Mode test covers both cases.
+- `tests/test_primary_attack_provider.py`: 96 tests. Per variant: the gate and
+  the shared strike in all 12 primary-attack variants, their absence plus the
+  no-implementer warning and contract-only copy in all 5 others, and a Roslyn
+  compile of each variant's controller with the lowered `PrimaryAttack`
+  (twice). Plus a compile with all four contracts and the secondary attack
+  together. The compiles run against the real Unity 6000.1.4f1 reference
+  assemblies. `tests/test_melee_provider.py` now checks the swing through the
+  same `StrikeAhead` assertions.
+- Green, the same probe on this branch's templates:
+  `I:\UnityAcceptance\PrimaryStrike_green_20261205_002916`, 0 C# errors,
+  24 of 24 passed (the punch goes through the public gate).
+- `tools/run_firing_provider_acceptance.ps1`:
+  `I:\UnityAcceptance\FiringProvider_20261205_002609` compiled every
+  shooter, thrower, melee attacker and the 12 punchers in a real Unity
+  6000.1.4f1 Editor with 0 C# errors, and Play Mode passed 75 of 75: the
+  earlier 62 plus 12 `PRIMARY_ATTACK_PROVIDER_VARIANT_PASS` (damage=15
+  rigDamage=15: the `Gym` entity's lowered atom and the gate punch the near
+  enemy past the floor, the sword and the attacker's own probe, strike a rig
+  once, never the enemy behind, refuse CoolingDown through the gate, the
+  resolver and the atom, and play `punch_light` only on accepted punches) and
+  `PRIMARY_ATTACK_PROVIDER_NO_PROVIDER_PASS` (no Player, then a melee-only
+  and a reload-only Player, each refuse NoProvider with the error).
+
+Not covered: hardware J input in Play Mode (batchmode cannot drive it; the
+`Update -> TryPrimaryAttack` call is proven structurally). `SecondaryAttack`
+still breaks on the first collider; it is the next R4 behavior and can strike
+through `StrikeAhead` the same way.
 
 ## Trace answer
 

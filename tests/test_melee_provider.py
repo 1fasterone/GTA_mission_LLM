@@ -65,6 +65,7 @@ CONFIG = {
 }
 GATE = "public MeleeResult TryMeleeAttack()"
 ROUTINE = "private bool MeleeStrike()"
+STRIKE = "private bool StrikeAhead(float damage, float reach, float centerAhead)"
 RECEIVER = "private static GameObject StrikeReceiver(GameObject target)"
 RECEIVES = "private static bool ReceivesDamage(System.Type type)"
 INPUT_LINE = "if (meleeDown) TryMeleeAttack();"
@@ -167,14 +168,12 @@ def test_melee_input_and_melee_atom_reach_one_gate(tmp_path, variant):
         assert f"    {result}," in contract
 
 
-@pytest.mark.parametrize("variant", MELEE_VARIANTS)
-def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
-    """Regression for the defects the red Play Mode runs proved: on main the
-    strike broke after the first collider whatever it was, and a 2D swing was
-    centered on the attacker; on #326's first commit a receiver within reach
-    behind the attacker, in 2D or 3D, was struck before one ahead."""
-    controller = _controller(tmp_path, variant)
-    strike = _method(controller, ROUTINE)
+def assert_strike_ahead(controller: str, variant: str) -> None:
+    """The one strike every melee-style gate shares (StrikeAhead): the
+    nearest damage receiver ahead, struck once. tests/test_primary_attack_provider.py
+    checks the punch against this too."""
+    strike = _method(controller, STRIKE)
+    assert controller.count(STRIKE) == 1
     assert "break;" not in strike
     assert "c.gameObject == gameObject" not in strike
     order = [strike.index(token) for token in (
@@ -188,10 +187,10 @@ def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
         "if (inFront < 0f) continue;",
         "if (offset.sqrMagnitude < nearest)",
         "if (target == null) return false;",
-        'target.SendMessage("TakeDamage", meleeDamage, SendMessageOptions.DontRequireReceiver);',
+        'target.SendMessage("TakeDamage", damage, SendMessageOptions.DontRequireReceiver);',
         "return true;")]
     assert order == sorted(order)
-    # One swing, one TakeDamage.
+    # One strike, one TakeDamage.
     assert strike.count('SendMessage("TakeDamage"') == 1
     two_d = variant.startswith("2d_")
     facing = "_facing" if variant == "2d_fighting" else "1f"
@@ -202,16 +201,31 @@ def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
     if two_d:
         assert f"Vector3 ahead = Vector3.right * {facing};" in strike
         assert "Physics2D.SyncTransforms();" in strike
-        assert "Vector2 center = (Vector2)(origin + ahead * (meleeRange * 0.5f));" in strike
-        assert "Physics2D.OverlapCircleAll(center, meleeRange);" in strike
+        assert "Vector2 center = (Vector2)(origin + ahead * centerAhead);" in strike
+        assert "Physics2D.OverlapCircleAll(center, reach);" in strike
         assert "OverlapCircleAll(transform.position" not in strike
         assert "offset.z = 0f;" in strike
     else:
         assert "Vector3 ahead = transform.forward;" in strike
         assert "Physics.SyncTransforms();" in strike
-        assert ("Physics.OverlapSphere(origin + ahead * (meleeRange * 0.5f), "
-                "meleeRange);") in strike
+        assert "Physics.OverlapSphere(origin + ahead * centerAhead, reach);" in strike
         assert "offset.z = 0f;" not in strike
+
+
+@pytest.mark.parametrize("variant", MELEE_VARIANTS)
+def test_the_strike_reaches_the_nearest_receiver_ahead(tmp_path, variant):
+    """Regression for the defects the red Play Mode runs proved: on main the
+    strike broke after the first collider whatever it was, and a 2D swing was
+    centered on the attacker; on #326's first commit a receiver within reach
+    behind the attacker, in 2D or 3D, was struck before one ahead. Since the
+    PrimaryAttack step the strike is StrikeAhead, shared with the punch; the
+    swing keeps its own damage, reach and center, half its reach ahead."""
+    controller = _controller(tmp_path, variant)
+    assert _method(controller, ROUTINE).splitlines()[1:] == [
+        "    {",
+        "        return StrikeAhead(meleeDamage, meleeRange, meleeRange * 0.5f);",
+        "    }"]
+    assert_strike_ahead(controller, variant)
 
 
 def test_the_strike_follows_the_grenade_fuses_receiver_rule(tmp_path):
@@ -242,8 +256,8 @@ def test_both_input_backends_swing_through_the_gate(tmp_path, input_backend):
 def test_the_reserved_field_names_cover_the_melee_section():
     reserved = ControllerPipeline._RESERVED_FIELD_NAMES
     for name in ("meleedamage", "meleerange", "meleecooldown", "_lastmeleetime",
-                 "trymeleeattack", "meleestrike", "strikereceiver", "receivesdamage",
-                 "_receivesdamage"):
+                 "trymeleeattack", "meleestrike", "strikeahead", "strikereceiver",
+                 "receivesdamage", "_receivesdamage"):
         assert name in reserved
     # The countdown the gate replaced is gone from the template and the set.
     assert "_meleeCooldown" not in reserved
@@ -285,12 +299,14 @@ def test_variants_without_a_melee_controller_emit_no_gate(tmp_path, variant):
 # ── the provider contract registry ────────────────────────────────────────────
 
 def test_melee_attack_routes_through_the_melee_contract_alone():
-    assert provider_contracts.CONTRACTS[-1] is provider_contracts.MELEE
+    assert provider_contracts.CONTRACTS[2] is provider_contracts.MELEE
     assert provider_contracts.contract_for_atom("MeleeAttack") is provider_contracts.MELEE
     assert provider_contracts.contract_for_atom("ThrowGrenade") is provider_contracts.GRENADE
     for atom in ("Shoot", "Reload", "CycleWeapon"):
         assert provider_contracts.contract_for_atom(atom) is provider_contracts.FIRING
-    for atom in ("PrimaryAttack", "SecondaryAttack", "Interact", "UseItem"):
+    assert (provider_contracts.contract_for_atom("PrimaryAttack")
+            is provider_contracts.PRIMARY_ATTACK)
+    for atom in ("SecondaryAttack", "Interact", "UseItem"):
         assert provider_contracts.contract_for_atom(atom) is None
     melee = provider_contracts.MELEE
     assert (melee.contract, melee.host, melee.host_target, melee.ability) == (
@@ -630,16 +646,17 @@ def test_the_committed_inventories_carry_the_melee_attack_route():
     assert row["mode"] == "shared_melee_provider"
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 20, "executable": 76}
+    assert support["summary"]["unity"] == {"descriptive": 19, "executable": 77}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
-    for atom in ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack"):
+    for atom in ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
+                 "PrimaryAttack"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 20
+    assert len(remaining) == 19
     # The next behaviors in the R4 queue are still baselined.
-    for atom in ("PrimaryAttack", "SecondaryAttack", "Interact", "UseItem"):
+    for atom in ("SecondaryAttack", "Interact", "UseItem"):
         assert f"unity:{atom}" in remaining
 
 
