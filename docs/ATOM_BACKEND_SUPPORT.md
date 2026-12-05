@@ -2,7 +2,11 @@
 
 The S0 support audit was integrated with main `c83646b240fb4222ac112777fee1761d656acca1`
 after the #282 squash merge. S2 later made selected rendered C# source authoritative
-for consumer-visible APIs. S3 adds structural mechanic connection and ownership
+for consumer-visible APIs. Its verbatim restore of Step 3.5 code now stops at
+fragments Roslyn proves unable to compile: `src/unity_authored_reject.py`
+rejects and records them, never rewrites them, so one bad fragment no longer
+fails the whole Editor compile (`docs/REPO_DRIFT_REMEDIATION.md`, "S2
+follow-up"). S3 adds structural mechanic connection and ownership
 closure in [MECHANIC_OWNERSHIP.md](MECHANIC_OWNERSHIP.md). No gameplay
 implementation, public vocabulary, or runtime owner is changed by S3.
 
@@ -603,7 +607,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | Follow-up | Required change before claiming completion |
 | --- | --- |
 | S0 vocabulary/alias review | Done in R1: one owner per token, dialog/escort helpers registered, six capability placeholders retired |
-| S1–S2 | Extract selected rendered C# APIs with Roslyn and remove copied API tables |
+| S1–S2 | Done (#284, #285, `c239ac8`, R0): selected rendered C# APIs extracted with Roslyn, copied API tables removed. Authored fragments proven unable to compile are rejected and recorded by `unity_authored_reject` (rules 1-4), never restored or rewritten |
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
