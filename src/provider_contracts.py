@@ -1,9 +1,10 @@
 """Every runtime provider contract a controller gate implements and an atom resolves.
 
 R3 (S5) introduced one contract, ``IFiringProvider``; R4 (S6) adds
-``IGrenadeProvider`` and ``IMeleeProvider``. Each contract follows the controller ability whose
-section owns its state, and each atom lowered through a contract emits exactly
-one resolver call that reaches exactly one gate. The consumers loop over
+``IGrenadeProvider``, ``IMeleeProvider`` and ``IPrimaryAttackProvider``. Each
+contract follows the controller ability whose section owns its state, and
+each atom lowered through a contract emits exactly one resolver call that
+reaches exactly one gate. The consumers loop over
 ``CONTRACTS`` instead of naming a contract:
 
 - ``src/micro/controller.py`` emits each contract a composed controller
@@ -16,13 +17,14 @@ one resolver call that reaches exactly one gate. The consumers loop over
 
 The names themselves live in one small module per contract
 (``src/firing_provider.py``, ``src/grenade_provider.py``,
-``src/melee_provider.py``), which import nothing.
+``src/melee_provider.py``, ``src/primary_attack_provider.py``), which import
+nothing.
 """
 from __future__ import annotations
 
 from typing import Mapping, NamedTuple, Optional
 
-from . import firing_provider, grenade_provider, melee_provider
+from . import firing_provider, grenade_provider, melee_provider, primary_attack_provider
 
 
 class ProviderContract(NamedTuple):
@@ -87,7 +89,20 @@ MELEE = ProviderContract(
     remedy=melee_provider.REMEDY,
     mode="shared_melee_provider",
 )
-CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE, MELEE)
+PRIMARY_ATTACK = ProviderContract(
+    contract=primary_attack_provider.CONTRACT,
+    host=primary_attack_provider.HOST,
+    host_target=primary_attack_provider.HOST_TARGET,
+    ability=primary_attack_provider.ABILITY,
+    atom_calls=primary_attack_provider.ATOM_CALLS,
+    atom_gates=primary_attack_provider.ATOM_GATES,
+    template=primary_attack_provider.TEMPLATE,
+    project_template=primary_attack_provider.PROJECT_TEMPLATE,
+    script=primary_attack_provider.SCRIPT,
+    remedy=primary_attack_provider.REMEDY,
+    mode="shared_primary_attack_provider",
+)
+CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK)
 
 
 def contract_for_atom(atom: str) -> Optional[ProviderContract]:

@@ -102,10 +102,12 @@ through the one firing provider (`IFiringProvider.TryFire`) that the
 controller's fire input also calls; since R4 `Reload` reaches that provider's
 `TryReload` and `CycleWeapon` its `TryCycleWeapon` the same way,
 `ThrowGrenade` reaches the separate grenade provider's
-`IGrenadeProvider.TryThrowGrenade`, which the grenade input also calls, and
+`IGrenadeProvider.TryThrowGrenade`, which the grenade input also calls,
 `MeleeAttack` reaches the melee provider's `IMeleeProvider.TryMeleeAttack`,
-which the melee input also calls. The controller template owns weapon, grenade
-and melee state.
+which the melee input also calls, and `PrimaryAttack` reaches the
+primary-attack provider's `IPrimaryAttackProvider.TryPrimaryAttack`, which the
+punch input also calls. The controller template owns weapon, grenade, melee
+and punch state.
 
 The support authority is `python -m src.atoms.support_audit --check`, with derived
 `docs/atom_backend_inventory.json` and reviewed legacy debt in

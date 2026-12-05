@@ -292,19 +292,24 @@ CONTROLLER_ATOMS: list[AtomDef] = [
 
     # ── FIGHTING ──────────────────────────────────────────────────────────────
 
+    # R4 (S6): PrimaryAttack punches once through the Player's primary-attack
+    # provider (IPrimaryAttackProvider.TryPrimaryAttack,
+    # src/primary_attack_provider.py), the same gate the J key calls. The
+    # controller owns the punch's damage, range and cooldown, so the atom takes
+    # no params: a damage, range or cooldown here could only be ignored or
+    # become a second cooldown. The punch is instant; the duration the old
+    # entry declared had no param behind it.
     AtomDef(
         name="PrimaryAttack",
         category="controller",
-        description="Punch or light attack (J or Mouse0 in fighter context).",
-        duration="duration_param",
+        description=("Punch once at the nearest damage receiver in reach through the "
+                     "Player's primary-attack provider (the same gate as J); a refusal "
+                     "names its reason."),
+        duration="instant",
         side_effects=["damage", "animation"],
         aliases=["primary_attack", "punch", "light_attack", "jab"],
         engines=["unity"],
-        params=[
-            AtomParam(name="damage",   type="float", default=15.0, description="Damage on hit"),
-            AtomParam(name="range",    type="float", default=1.2,  description="Hit range in meters"),
-            AtomParam(name="cooldown", type="float", default=0.35, description="Cooldown in seconds"),
-        ],
+        params=[],
     ),
     AtomDef(
         name="SecondaryAttack",

@@ -1,4 +1,5 @@
-# Firing-, grenade- and melee-provider acceptance (R3 S5, R4 S6) in a real Unity Editor.
+# Firing-, grenade-, melee- and primary-attack-provider acceptance (R3 S5, R4 S6)
+# in a real Unity Editor.
 #
 # Creates a clean Unity project, installs the Unity Test Framework, emits the
 # acceptance sources from canonical Python/templates
@@ -12,8 +13,10 @@
 # CYCLE_WEAPON_PROVIDER_NO_PROVIDER_PASS plus one
 # CYCLE_WEAPON_PROVIDER_VARIANT_PASS for every cycle shooter it names,
 # GRENADE_PROVIDER_NO_PROVIDER_PASS plus one GRENADE_PROVIDER_VARIANT_PASS for
-# every grenade thrower it names, and MELEE_PROVIDER_NO_PROVIDER_PASS plus one
-# MELEE_PROVIDER_VARIANT_PASS for every melee attacker it names; and
+# every grenade thrower it names, MELEE_PROVIDER_NO_PROVIDER_PASS plus one
+# MELEE_PROVIDER_VARIANT_PASS for every melee attacker it names, and
+# PRIMARY_ATTACK_PROVIDER_NO_PROVIDER_PASS plus one
+# PRIMARY_ATTACK_PROVIDER_VARIANT_PASS for every puncher it names; and
 # the entity triggers' ENTITY_TRIGGER_UNTOUCHED_PASS,
 # ENTITY_TRIGGER_RIGIDBODY_CONTACT_PASS, ENTITY_TRIGGER_CHARACTER_CONTACT_PASS and
 # ENTITY_TRIGGER_UNTAGGED_PASS (a collect sequence runs on Player contact from
@@ -112,6 +115,11 @@ if (-not $meleeLine) { throw "The emission named no melee attackers." }
 $meleeAttackers = @($meleeLine.Substring("melee_attackers=".Length).Split(",") |
     Where-Object { $_ })
 if ($meleeAttackers.Count -eq 0) { throw "The emission named no melee attackers." }
+$primaryLine = $emission | Where-Object { $_ -like "primary_punchers=*" } | Select-Object -Last 1
+if (-not $primaryLine) { throw "The emission named no punchers." }
+$primaryPunchers = @($primaryLine.Substring("primary_punchers=".Length).Split(",") |
+    Where-Object { $_ })
+if ($primaryPunchers.Count -eq 0) { throw "The emission named no punchers." }
 
 $runtimeDir = Join-Path $projectPath "Assets\FiringProviderAcceptance"
 Copy-Item -LiteralPath (Join-Path $repo "tests\unity_firing_provider\FiringProvider.Runtime.asmdef") `
@@ -121,7 +129,8 @@ New-Item -ItemType Directory -Path $playTestDir -Force | Out-Null
 foreach ($file in @("FiringProvider.PlayModeTests.asmdef", "FiringProviderPlayModeTests.cs",
                    "FirearmAdapterPlayModeTests.cs", "ReloadProviderPlayModeTests.cs",
                    "CycleWeaponProviderPlayModeTests.cs", "GrenadeProviderPlayModeTests.cs",
-                   "MeleeProviderPlayModeTests.cs", "EntityTriggerPlayModeTests.cs")) {
+                   "MeleeProviderPlayModeTests.cs", "PrimaryAttackProviderPlayModeTests.cs",
+                   "EntityTriggerPlayModeTests.cs")) {
     Copy-Item -LiteralPath (Join-Path $repo "tests\unity_firing_provider\$file") `
         -Destination $playTestDir -Force
 }
@@ -135,7 +144,7 @@ if ($compileErrors) { throw "Generated project contains C# errors. Log=$compileL
 $playExit = Invoke-UnityEditor -EditorPath $Editor -Arguments @(
     "-batchmode", "-nographics", "-runTests", "-projectPath", $projectPath,
     "-testPlatform", "PlayMode", "-testFilter",
-    "FiringProviderPlayModeTests;FirearmAdapterPlayModeTests;ReloadProviderPlayModeTests;CycleWeaponProviderPlayModeTests;GrenadeProviderPlayModeTests;MeleeProviderPlayModeTests;EntityTriggerPlayModeTests",
+    "FiringProviderPlayModeTests;FirearmAdapterPlayModeTests;ReloadProviderPlayModeTests;CycleWeaponProviderPlayModeTests;GrenadeProviderPlayModeTests;MeleeProviderPlayModeTests;PrimaryAttackProviderPlayModeTests;EntityTriggerPlayModeTests",
     "-testResults", $testResults, "-logFile", $playLog)
 if (-not (Test-Path -LiteralPath $testResults)) {
     throw "Unity produced no Play Mode results. Exit=$playExit Log=$playLog"
@@ -144,8 +153,9 @@ if (-not (Test-Path -LiteralPath $testResults)) {
 $run = $results."test-run"
 # 3 R3 + 3 Slice 4 cases, one R4 case per reload shooter plus no-provider, one
 # per cycle shooter plus no-provider, one per grenade thrower plus no-provider,
-# one per melee attacker plus no-provider, then 4 entity-trigger cases.
-$expectedPassed = 6 + $reloadShooters.Count + 1 + $cycleShooters.Count + 1 + $grenadeShooters.Count + 1 + $meleeAttackers.Count + 1 + 4
+# one per melee attacker plus no-provider, one per puncher plus no-provider,
+# then 4 entity-trigger cases.
+$expectedPassed = 6 + $reloadShooters.Count + 1 + $cycleShooters.Count + 1 + $grenadeShooters.Count + 1 + $meleeAttackers.Count + 1 + $primaryPunchers.Count + 1 + 4
 if ($playExit -ne 0 -or [int]$run.failed -ne 0 -or [int]$run.passed -lt $expectedPassed) {
     throw ("Firing-provider Play Mode tests failed. Exit=$playExit Passed=$($run.passed) " +
         "Failed=$($run.failed) Log=$playLog Results=$testResults")
@@ -155,12 +165,13 @@ $markers = @("FIRING_PROVIDER_SHARED_GATE_PASS", "FIRING_PROVIDER_POOL_PASS",
              "FIREARM_ANIM_EVENT_PASS", "FIREARM_INCOMPATIBLE_PASS",
              "RELOAD_PROVIDER_NO_PROVIDER_PASS", "CYCLE_WEAPON_PROVIDER_NO_PROVIDER_PASS",
              "GRENADE_PROVIDER_NO_PROVIDER_PASS", "MELEE_PROVIDER_NO_PROVIDER_PASS",
+             "PRIMARY_ATTACK_PROVIDER_NO_PROVIDER_PASS",
              "ENTITY_TRIGGER_UNTOUCHED_PASS",
              "ENTITY_TRIGGER_RIGIDBODY_CONTACT_PASS", "ENTITY_TRIGGER_CHARACTER_CONTACT_PASS",
              "ENTITY_TRIGGER_UNTAGGED_PASS")
 $proof = @(Select-String -Path $testResults -Pattern (($markers + "RELOAD_PROVIDER_VARIANT_PASS" +
         "CYCLE_WEAPON_PROVIDER_VARIANT_PASS" + "GRENADE_PROVIDER_VARIANT_PASS" +
-        "MELEE_PROVIDER_VARIANT_PASS") -join "|") |
+        "MELEE_PROVIDER_VARIANT_PASS" + "PRIMARY_ATTACK_PROVIDER_VARIANT_PASS") -join "|") |
     ForEach-Object { $_.Line.Trim() })
 foreach ($marker in $markers) {
     if (-not ($proof | Where-Object { $_ -match $marker })) {
@@ -191,6 +202,12 @@ foreach ($attacker in $meleeAttackers) {
         throw "Missing runtime proof record for melee attacker $attacker. Results=$testResults"
     }
 }
+foreach ($puncher in $primaryPunchers) {
+    $pattern = "PRIMARY_ATTACK_PROVIDER_VARIANT_PASS puncher=$puncher "
+    if (-not ($proof | Where-Object { $_.Contains($pattern) })) {
+        throw "Missing runtime proof record for puncher $puncher. Results=$testResults"
+    }
+}
 
 $global:FiringProviderAcceptance = [pscustomobject]@{
     UnityEditor = $Editor
@@ -200,6 +217,7 @@ $global:FiringProviderAcceptance = [pscustomobject]@{
     CycleShooters = $cycleShooters -join ","
     GrenadeShooters = $grenadeShooters -join ","
     MeleeAttackers = $meleeAttackers -join ","
+    PrimaryPunchers = $primaryPunchers -join ","
     PlayModePassed = [int]$run.passed
     PlayModeFailed = [int]$run.failed
     PlayModeLog = $playLog
