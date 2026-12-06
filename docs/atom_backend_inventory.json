@@ -162,7 +162,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:328"
+        "src/atoms/controller.py:333"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -204,7 +204,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:426"
+        "src/atoms/controller.py:431"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -441,7 +441,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:340"
+        "src/atoms/controller.py:345"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -548,7 +548,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:355"
+        "src/atoms/controller.py:360"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -592,7 +592,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:371"
+        "src/atoms/controller.py:376"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -806,7 +806,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:438"
+        "src/atoms/controller.py:443"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -827,7 +827,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:393"
+        "src/atoms/controller.py:398"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -848,7 +848,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:403"
+        "src/atoms/controller.py:408"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -869,7 +869,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:413"
+        "src/atoms/controller.py:418"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -1189,7 +1189,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:314"
+        "src/atoms/controller.py:321"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -1692,7 +1692,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:383"
+        "src/atoms/controller.py:388"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2157,7 +2157,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:328"
+        "src/atoms/controller.py:333"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2199,7 +2199,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:426"
+        "src/atoms/controller.py:431"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2436,7 +2436,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:340"
+        "src/atoms/controller.py:345"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2543,7 +2543,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:355"
+        "src/atoms/controller.py:360"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2587,7 +2587,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:371"
+        "src/atoms/controller.py:376"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2801,7 +2801,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:438"
+        "src/atoms/controller.py:443"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2822,7 +2822,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:393"
+        "src/atoms/controller.py:398"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2843,7 +2843,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:403"
+        "src/atoms/controller.py:408"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2864,7 +2864,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:413"
+        "src/atoms/controller.py:418"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -3182,14 +3182,14 @@
       "atom": "SecondaryAttack",
       "backend": "unity",
       "category": "controller",
-      "classification": "descriptive",
+      "classification": "executable",
       "definitions": [
-        "src/atoms/controller.py:314"
+        "src/atoms/controller.py:321"
       ],
       "emission_fixture": "AtomDef defaults",
-      "emission_smoke": "not_applicable",
-      "evidence": "no lowerer",
-      "handler": null,
+      "emission_smoke": "passed",
+      "evidence": "deterministic default-argument emission only",
+      "handler": "src/atoms/backends/unity.py:_secondary_attack",
       "runtime_acceptance": "unverified",
       "structural_fixture": "tests/test_atom_support_audit.py"
     },
@@ -3687,7 +3687,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:383"
+        "src/atoms/controller.py:388"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -5266,8 +5266,8 @@
       "unsupported": 70
     },
     "unity": {
-      "descriptive": 19,
-      "executable": 77
+      "descriptive": 18,
+      "executable": 78
     }
   }
 }

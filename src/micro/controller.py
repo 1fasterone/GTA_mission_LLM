@@ -508,8 +508,9 @@ C# RULES for extra_* bodies:
   Reference baseline fields directly: moveSpeed, sprintSpeed, jumpForce, _grounded,
   _rb (2D/vehicle/aircraft), _cc (3D person), _velocity (3D person).
   For shooting: _currentAmmo, _isReloading, _lastFireTime, _isAiming, _weaponIndex, _grenadesLeft.
-  For fighting: _isBlocking, _isDodging, _isInvincible, _secondaryCooldown,
-  _primaryCooldown (read-only: seconds until the next punch is accepted).
+  For fighting: _isBlocking, _isDodging, _isInvincible,
+  _primaryCooldown (read-only: seconds until the next punch is accepted),
+  _secondaryCooldown (read-only: seconds until the next kick is accepted).
   No `using` inside method bodies — put them in extra_usings.
   No braces around method bodies in extra_methods.body — template adds them.
   Unity 6 with Cinemachine 3 uses `CinemachineCamera` from the
@@ -747,7 +748,8 @@ class ControllerPipeline(UnityMicroPipeline):
         "secondarydamage", "secondaryrange", "secondarycooldown",
         "blockreduction", "dodgeforce", "dodgecooldown", "dodgeiframes",
         "_primarycooldown", "_lastprimarytime", "tryprimaryattack", "primarystrike",
-        "_secondarycooldown", "_isblocking",
+        "_secondarycooldown", "_lastsecondarytime", "trysecondaryattack",
+        "secondarystrike", "_isblocking",
         "_isdodging", "_isinvincible", "_dodgecooldown", "_grabcooldown",
         "throwdamage", "throwrange", "throwforce", "throwcooldown",
         "_throwcooldown", "_carriedobject", "_facing",
@@ -833,7 +835,8 @@ class ControllerPipeline(UnityMicroPipeline):
             "throw":           ("trythrow", "_throwcooldown", "_carriedobject"),
             "grab":            ("trygrab", "_grabcooldown"),
             "primary_attack":  ("tryprimaryattack", "_primarycooldown", "_lastprimarytime"),
-            "secondary_attack": ("trysecondaryattack", "_secondarycooldown"),
+            "secondary_attack": ("trysecondaryattack", "_secondarycooldown",
+                                 "_lastsecondarytime"),
             "block":           ("_isblocking",),
             "dodge":           ("dodgeroutine", "_isdodging", "_isinvincible"),
         }
@@ -1059,7 +1062,8 @@ class ControllerPipeline(UnityMicroPipeline):
             # Each contract the class implements, which its atoms reach it
             # through (IFiringProvider: Shoot, Reload, CycleWeapon;
             # IGrenadeProvider: ThrowGrenade; IMeleeProvider: MeleeAttack;
-            # IPrimaryAttackProvider: PrimaryAttack).
+            # IPrimaryAttackProvider: PrimaryAttack;
+            # ISecondaryAttackProvider: SecondaryAttack).
             # The generator emits a contract-only copy instead when such an
             # atom is lowered and no composed controller provides it.
             (scripts_dir / contract.script).write_text(

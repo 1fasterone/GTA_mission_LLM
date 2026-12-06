@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}{% if "secondary_attack" in s.abilities %}, ISecondaryAttackProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -431,7 +431,14 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private float _primaryCooldown => Mathf.Max(0f, _lastPrimaryTime + primaryCooldown - Time.time);
 {% endif %}
 {% if "secondary_attack" in s.abilities %}
-    private float _secondaryCooldown;
+    // When the last kick began; the gate refuses until secondaryCooldown has
+    // passed. A timestamp, like _lastPrimaryTime, so the cooldown runs out
+    // whether or not Update runs.
+    private float _lastSecondaryTime = float.NegativeInfinity;
+    // Seconds until the gate accepts the next kick, 0 when it would. Read
+    // only, so the gate stays the one place that restarts the cooldown;
+    // authored code reads it as it read the countdown field it replaced.
+    private float _secondaryCooldown => Mathf.Max(0f, _lastSecondaryTime + secondaryCooldown - Time.time);
 {% endif %}
 {% if "block" in s.abilities %}
     private bool  _isBlocking;
@@ -1193,8 +1200,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         if (punchDown) TryPrimaryAttack();
 {% endif %}
 {% if "secondary_attack" in s.abilities %}
-        if (_secondaryCooldown > 0f) _secondaryCooldown -= Time.deltaTime;
-        if (kickDown && _secondaryCooldown <= 0f) TrySecondaryAttack();
+        // Kick input asks the same gate the SecondaryAttack atom does
+        // (ISecondaryAttackProvider).
+        if (kickDown) TrySecondaryAttack();
 {% endif %}
 {% if "block" in s.abilities %}
         _isBlocking = blockHeld && !_isDodging;
@@ -2172,7 +2180,7 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         return StrikeAhead(meleeDamage, meleeRange, meleeRange * 0.5f);
     }
 {% endif %}
-{% if "melee_attack" in s.abilities or "primary_attack" in s.abilities %}
+{% if "melee_attack" in s.abilities or "primary_attack" in s.abilities or "secondary_attack" in s.abilities %}
     /// <summary>One strike ahead of the attacker: TakeDamage, once, to the
     /// nearest damage receiver within <paramref name="reach"/> of a point
     /// <paramref name="centerAhead"/> in front of it. A collider with no
@@ -2288,24 +2296,25 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     }
 {% endif %}
 {% if "secondary_attack" in s.abilities %}
-    private void TrySecondaryAttack()
+    /// <summary>The one secondary-attack gate (ISecondaryAttackProvider). Kick
+    /// input and the SecondaryAttack atom both call it; nothing else calls
+    /// SecondaryStrike(). A refused kick changes no state and names its
+    /// reason; a kick that reaches no receiver is Missed and still restarts
+    /// the cooldown.</summary>
+    public SecondaryAttackResult TrySecondaryAttack()
     {
-        _secondaryCooldown = secondaryCooldown;
+        if (Time.time < _lastSecondaryTime + secondaryCooldown) return SecondaryAttackResult.CoolingDown;
+        _lastSecondaryTime = Time.time;
         SendMessage("PlayAction", "punch_heavy", SendMessageOptions.DontRequireReceiver);
-{% if variant.startswith("2d_") %}
-        Vector2 __secondaryCenter = (Vector2)transform.position
-            + Vector2.right * ({{ "_facing" if variant == "2d_fighting" else "1f" }} * secondaryRange * 0.6f);
-        Collider2D[] hits = Physics2D.OverlapCircleAll(__secondaryCenter, secondaryRange);
-{% else %}
-        Collider[] hits = Physics.OverlapSphere(
-            transform.position + transform.forward * secondaryRange * 0.6f, secondaryRange);
-{% endif %}
-        foreach (var c in hits)
-        {
-            if (c.gameObject == gameObject) continue;
-            c.SendMessage("TakeDamage", secondaryDamage, SendMessageOptions.DontRequireReceiver);
-            break;
-        }
+        return SecondaryStrike() ? SecondaryAttackResult.Struck : SecondaryAttackResult.Missed;
+    }
+
+    /// <summary>One kick: the shared strike with the secondary attack's
+    /// damage and reach, its overlap centered 0.6 of its reach ahead as
+    /// before R4. Only TrySecondaryAttack() calls it.</summary>
+    private bool SecondaryStrike()
+    {
+        return StrikeAhead(secondaryDamage, secondaryRange, secondaryRange * 0.6f);
     }
 {% endif %}
 {% if "dodge" in s.abilities %}

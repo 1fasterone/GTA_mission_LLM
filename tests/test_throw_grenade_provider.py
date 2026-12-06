@@ -269,11 +269,12 @@ def test_each_atom_routes_through_exactly_one_contract():
     assert provider_contracts.CONTRACTS == (provider_contracts.FIRING,
                                             provider_contracts.GRENADE,
                                             provider_contracts.MELEE,
-                                            provider_contracts.PRIMARY_ATTACK)
+                                            provider_contracts.PRIMARY_ATTACK,
+                                            provider_contracts.SECONDARY_ATTACK)
     assert provider_contracts.contract_for_atom("ThrowGrenade") is provider_contracts.GRENADE
     for atom in ("Shoot", "Reload", "CycleWeapon"):
         assert provider_contracts.contract_for_atom(atom) is provider_contracts.FIRING
-    assert provider_contracts.contract_for_atom("SecondaryAttack") is None
+    assert provider_contracts.contract_for_atom("Block") is None
     grenade = provider_contracts.GRENADE
     assert (grenade.contract, grenade.host, grenade.host_target, grenade.ability) == (
         "IGrenadeProvider", "Player", "player", "throw_grenade")
@@ -587,8 +588,8 @@ def test_a_firing_atom_is_not_proven_through_the_grenade_contract():
     from src.atoms import ownership_audit
 
     with pytest.raises(ownership_audit.OwnershipEvidenceError,
-                       match="SecondaryAttack is not routed through a provider contract"):
-        ownership_audit._provider_seam("SecondaryAttack")
+                       match="Block is not routed through a provider contract"):
+        ownership_audit._provider_seam("Block")
 
 
 def test_report_rows_are_derived_not_copied():
@@ -617,7 +618,7 @@ def test_the_committed_inventories_carry_the_throw_grenade_route():
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 19
+    assert len(remaining) == 18
 
 
 # ── Roslyn against the real Unity reference assemblies, per variant ───────────

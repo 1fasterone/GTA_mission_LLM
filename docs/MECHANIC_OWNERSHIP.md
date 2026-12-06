@@ -112,6 +112,18 @@ fails validation too: every representative route has a provider.
   `TryPrimaryAttack()` and to punch through `StrikeAhead()`, and the melee
   seam's two strike tokens. A regression in the shared strike therefore costs
   both routes their seams.
+- Unity `SecondaryAttack` lowers to
+  `SecondaryAttackProviders.SecondaryAttackPlayer()`, which calls
+  `ISecondaryAttackProvider.TrySecondaryAttack` on the Player: the same gate
+  the controller's `Update` kick (K) input calls (R4, S6). It is the route on
+  the fifth contract, so its mode is `shared_secondary_attack_provider` and its
+  owner is read from the template classes that implement
+  `ISecondaryAttackProvider`. Same helper, same owner (`ControllerPipeline`).
+  Its seam requires the input to call the gate, the gate to refuse CoolingDown
+  itself, `SecondaryStrike()` to be reached from exactly one call site inside
+  `TrySecondaryAttack()` and to kick through `StrikeAhead()`, and the same two
+  strike tokens. A regression in the shared strike therefore costs the melee,
+  primary and secondary routes their seams together.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

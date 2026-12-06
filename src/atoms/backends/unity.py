@@ -14,7 +14,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from ... import firing_provider, grenade_provider, melee_provider, primary_attack_provider
+from ... import (
+    firing_provider,
+    grenade_provider,
+    melee_provider,
+    primary_attack_provider,
+    secondary_attack_provider,
+)
 
 
 def _v3(args: dict, x: str = "x", y: str = "y", z: str = "z") -> str:
@@ -546,6 +552,25 @@ def _primary_attack(args: dict) -> str:
         "else if (_primary != PrimaryAttackResult.Struck && _primary != PrimaryAttackResult.Missed)\n"
         "    Debug.LogWarning(\"[atom.PrimaryAttack] the primary attack provider refused the "
         "attack: \" + _primary);"
+    )
+
+
+def _secondary_attack(args: dict) -> str:
+    # R4 (S6): SecondaryAttack owns no attack state. It asks the Player's one
+    # secondary-attack provider (ISecondaryAttackProvider.TrySecondaryAttack,
+    # src/secondary_attack_provider.py), the same gate the controller's K key
+    # calls, so the kick cooldown has one owner. Struck and Missed both
+    # kicked; a refusal changes no state and is reported by its
+    # SecondaryAttackResult, never swallowed.
+    return (
+        f"var _secondary = {secondary_attack_provider.SECONDARY_ATTACK_CALL};\n"
+        "if (_secondary == SecondaryAttackResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.SecondaryAttack] no ISecondaryAttackProvider on the Player: "
+        "compose a controller with the secondary_attack ability\");\n"
+        "else if (_secondary != SecondaryAttackResult.Struck "
+        "&& _secondary != SecondaryAttackResult.Missed)\n"
+        "    Debug.LogWarning(\"[atom.SecondaryAttack] the secondary attack provider refused "
+        "the attack: \" + _secondary);"
     )
 
 
@@ -1245,6 +1270,7 @@ _SNIPPETS: dict[str, Any] = {
     "ThrowGrenade":       _throw_grenade,
     "MeleeAttack":        _melee_attack,
     "PrimaryAttack":      _primary_attack,
+    "SecondaryAttack":    _secondary_attack,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

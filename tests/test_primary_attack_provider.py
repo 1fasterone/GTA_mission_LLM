@@ -278,12 +278,15 @@ def test_variants_without_a_primary_controller_emit_no_gate(tmp_path, variant):
 # ── the provider contract registry ────────────────────────────────────────────
 
 def test_primary_attack_routes_through_its_own_contract():
-    assert provider_contracts.CONTRACTS[-1] is provider_contracts.PRIMARY_ATTACK
+    assert provider_contracts.CONTRACTS[3] is provider_contracts.PRIMARY_ATTACK
     assert (provider_contracts.contract_for_atom("PrimaryAttack")
             is provider_contracts.PRIMARY_ATTACK)
     assert provider_contracts.contract_for_atom("MeleeAttack") is provider_contracts.MELEE
+    # The kick strikes the same way on a contract of its own.
+    assert (provider_contracts.contract_for_atom("SecondaryAttack")
+            is provider_contracts.SECONDARY_ATTACK)
     # The next behaviors in the R4 queue are not routed yet.
-    for atom in ("SecondaryAttack", "Interact", "UseItem"):
+    for atom in ("Block", "Interact", "UseItem"):
         assert provider_contracts.contract_for_atom(atom) is None
     primary = provider_contracts.PRIMARY_ATTACK
     assert (primary.contract, primary.host, primary.host_target, primary.ability) == (
@@ -650,19 +653,19 @@ def test_the_committed_inventories_carry_the_primary_attack_route():
     row = _row(inventory, "unity:AtomDef:PrimaryAttack")
     assert row["classification"] == "connected_and_owned"
     assert row["mode"] == "shared_primary_attack_provider"
-    assert inventory["summary"] == {"connected_and_owned": 10, "retired": 1}
+    assert inventory["summary"] == {"connected_and_owned": 11, "retired": 1}
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 19, "executable": 77}
+    assert support["summary"]["unity"] == {"descriptive": 18, "executable": 78}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
-    for atom in ("Shoot", *OTHER_PROVIDER_ATOMS, "PrimaryAttack"):
+    for atom in ("Shoot", *OTHER_PROVIDER_ATOMS, "PrimaryAttack", "SecondaryAttack"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 19
+    assert len(remaining) == 18
     # The next behaviors in the R4 queue are still baselined.
-    for atom in ("SecondaryAttack", "Interact", "UseItem"):
+    for atom in ("Block", "Interact", "UseItem"):
         assert f"unity:{atom}" in remaining
 
 

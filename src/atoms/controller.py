@@ -311,19 +311,24 @@ CONTROLLER_ATOMS: list[AtomDef] = [
         engines=["unity"],
         params=[],
     ),
+    # R4 (S6): SecondaryAttack kicks once through the Player's secondary-attack
+    # provider (ISecondaryAttackProvider.TrySecondaryAttack,
+    # src/secondary_attack_provider.py), the same gate the K key calls. The
+    # controller owns the kick's damage, range and cooldown, so the atom takes
+    # no params: a damage, range or cooldown here could only be ignored or
+    # become a second cooldown. The kick is instant; the duration the old
+    # entry declared had no param behind it.
     AtomDef(
         name="SecondaryAttack",
         category="controller",
-        description="Kick or heavy attack — slower, higher damage (K or Mouse1 release).",
-        duration="duration_param",
+        description=("Kick once at the nearest damage receiver in reach through the "
+                     "Player's secondary-attack provider (the same gate as K); a refusal "
+                     "names its reason."),
+        duration="instant",
         side_effects=["damage", "animation"],
         aliases=["secondary_attack", "kick", "heavy_attack", "roundhouse"],
         engines=["unity"],
-        params=[
-            AtomParam(name="damage",   type="float", default=30.0, description="Damage on hit"),
-            AtomParam(name="range",    type="float", default=1.6,  description="Hit range in meters"),
-            AtomParam(name="cooldown", type="float", default=0.7,  description="Cooldown in seconds"),
-        ],
+        params=[],
     ),
     AtomDef(
         name="Block",

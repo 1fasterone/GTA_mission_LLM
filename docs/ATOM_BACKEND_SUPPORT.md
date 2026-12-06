@@ -61,19 +61,21 @@ They are never presented as real Pipeline LLM output or actual scene bindings.
 
 | Backend | Executable lowerers | Descriptive gaps | Unsupported definitions | Dispatch-only helpers |
 | --- | ---: | ---: | ---: | ---: |
-| Unity | 77 | 19 | 0 | 0 |
+| Unity | 78 | 18 | 0 | 0 |
 | GTA5 | 26 | 0 | 70 | 0 |
 
 The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, Dash, Descend,
 Dodge, Grab, Interact, Nitro, OpenInventory, OpenMap, Pause, Pitch, RollPlane,
-SecondaryAttack, Throttle and UseItem, all baselined for S6. `fire` remains an alias of canonical `Shoot`, which R3 lowered (see
+Throttle and UseItem, all baselined for S6. `fire` remains an alias of
+canonical `Shoot`, which R3 lowered (see
 "Shared firing provider" below). R4 lowered `Reload`, the first S6 behavior
 (see "Shared reload gate" below), `CycleWeapon`, the second (see "Shared
 weapon-cycle gate" below), `ThrowGrenade`, the third and the first on its
 own contract (see "Shared grenade gate" below), `MeleeAttack`, the fourth,
-on a third contract (see "Shared melee gate" below), and `PrimaryAttack`, the
+on a third contract (see "Shared melee gate" below), `PrimaryAttack`, the
 fifth, on a fourth contract and the melee swing's strike (see "Shared
-primary-attack gate" below).
+primary-attack gate" below), and `SecondaryAttack`, the sixth, on a fifth
+contract and the same strike (see "Shared secondary-attack gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -598,7 +600,7 @@ flowchart LR
 | Contract | `PrimaryAttackProvider.cs.j2`; `src/primary_attack_provider.py` | `PrimaryAttackResult` (Struck, Missed, CoolingDown, NoProvider), `IPrimaryAttackProvider.TryPrimaryAttack()`, `PrimaryAttackProviders.PrimaryAttackPlayer()` on the Player resolver |
 | Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK)`, mode `shared_primary_attack_provider`. No consumer changed |
 | Implementer | `Controller.cs.j2` with the `primary_attack` ability (`provides_contract`) | `TryPrimaryAttack()` refuses CoolingDown (`Time.time < _lastPrimaryTime + primaryCooldown`), otherwise restarts the cooldown, plays `punch_light` and is the only caller of `PrimaryStrike()`. Only the gate writes `_lastPrimaryTime`; `_primaryCooldown` is a read-only view of it |
-| Strike | `PrimaryStrike()` -> `StrikeAhead(primaryDamage, primaryRange, primaryRange * 0.6f)` | The melee swing's strike, moved out of `MeleeStrike()` into one helper both gates call with their own damage, reach and overlap center (the punch keeps its 0.6 lead). The helper and the receiver helpers render when either ability is present, once |
+| Strike | `PrimaryStrike()` -> `StrikeAhead(primaryDamage, primaryRange, primaryRange * 0.6f)` | The melee swing's strike, moved out of `MeleeStrike()` into one helper both gates call with their own damage, reach and overlap center (the punch keeps its 0.6 lead). The helper and the receiver helpers render when either ability is present, once (since the SecondaryAttack step the kick shares them too) |
 | Punch input | `Update`: `if (punchDown) TryPrimaryAttack();` | Both input backends read J; the input does not count the cooldown itself |
 | Lowerer | `src/atoms/backends/unity.py:_primary_attack` | Emits only `PrimaryAttackProviders.PrimaryAttackPlayer()`; `NoProvider` is a logged error with its remedy, `CoolingDown` a logged warning. `Struck` and `Missed` both punched and log nothing |
 | Typed binding | `AtomBinding.runtime_provider` | `{contract: IPrimaryAttackProvider, host: Player, implementer}`. A melee, shooting or grenade controller is not a primary-attack implementer: `PrimaryAttack` with such a Player warns and gets a contract-only `PrimaryAttackProvider.cs` |
@@ -655,6 +657,93 @@ and never on a refusal, and neither the puncher nor the enemy behind is ever
 struck. The no-provider case covers no Player, a melee-only Player and a
 gun-only Player.
 
+## Shared secondary-attack gate (R4, S6)
+
+`SecondaryAttack` is the sixth S6 behavior, on a fifth contract,
+`ISecondaryAttackProvider`. It and the controller's kick input (K) reach one
+gate, so the kick cooldown keeps one owner. Before R4 the input counted a
+`_secondaryCooldown` down itself and called a private `TrySecondaryAttack()`
+that did not refuse, so an atom calling it would have skipped the cooldown.
+The kick also kept the punch's pre-R4 strike: it stopped at the first collider
+in reach that was not the attacker's own object, receiver or not, and its
+overlap, centered 0.6 of its reach ahead with a full-reach radius, reached
+0.64 m behind the attacker. A red Editor probe on the base templates proved
+both (`docs/REPO_DRIFT_REMEDIATION.md`, "R4 progress: SecondaryAttack").
+
+```mermaid
+flowchart LR
+  input[Controller.Update K input] --> gate
+  atom[SecondaryAttack atom in any route host] --> resolve[SecondaryAttackProviders.SecondaryAttackPlayer]
+  resolve --> gate[ISecondaryAttackProvider.TrySecondaryAttack on the Player]
+  gate -->|CoolingDown| refuse[SecondaryAttackResult, nothing changed]
+  gate --> play[PlayAction punch_heavy]
+  play --> strike[SecondaryStrike -> StrikeAhead, the shared strike]
+  strike -->|nearest receiver in front| hit[TakeDamage once: Struck]
+  strike -->|none| miss[Missed, cooldown still restarted]
+```
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Contract | `SecondaryAttackProvider.cs.j2`; `src/secondary_attack_provider.py` | `SecondaryAttackResult` (Struck, Missed, CoolingDown, NoProvider), `ISecondaryAttackProvider.TrySecondaryAttack()`, `SecondaryAttackProviders.SecondaryAttackPlayer()` on the Player resolver |
+| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK)`, mode `shared_secondary_attack_provider`. No consumer changed |
+| Implementer | `Controller.cs.j2` with the `secondary_attack` ability (`provides_contract`) | `TrySecondaryAttack()` refuses CoolingDown (`Time.time < _lastSecondaryTime + secondaryCooldown`), otherwise restarts the cooldown, plays `punch_heavy` and is the only caller of `SecondaryStrike()`. Only the gate writes `_lastSecondaryTime`; `_secondaryCooldown` is a read-only view of it |
+| Strike | `SecondaryStrike()` -> `StrikeAhead(secondaryDamage, secondaryRange, secondaryRange * 0.6f)` | The strike the melee swing and the punch already share, with the kick's own damage, reach and overlap center (its pre-R4 0.6 lead). `StrikeAhead` and the receiver helpers now render when any of `melee_attack`, `primary_attack` or `secondary_attack` is present, once |
+| Kick input | `Update`: `if (kickDown) TrySecondaryAttack();` | Both input backends read K; the input does not count the cooldown itself |
+| Lowerer | `src/atoms/backends/unity.py:_secondary_attack` | Emits only `SecondaryAttackProviders.SecondaryAttackPlayer()`; `NoProvider` is a logged error with its remedy, `CoolingDown` a logged warning. `Struck` and `Missed` both kicked and log nothing |
+| Typed binding | `AtomBinding.runtime_provider` | `{contract: ISecondaryAttackProvider, host: Player, implementer}`. A punching, melee, shooting or grenade controller is not a secondary-attack implementer: `SecondaryAttack` with such a Player warns and gets a contract-only `SecondaryAttackProvider.cs` |
+| Ownership audit | `unity:AtomDef:SecondaryAttack`, `shared_secondary_attack_provider` | Built by the same `_provider_connection` helper, through a seventh `_GATE_PROOFS` entry. The seam requires the gate's cooldown refusal, the kick's `StrikeAhead` call and the shared `_STRIKE_TOKENS`, so a regressed strike costs the melee, primary and secondary routes their seams together |
+
+Per-variant coverage is the firing, grenade, melee and primary-attack split
+again: the twelve variants that render `Controller.cs.j2` keep
+`secondary_attack`. The vehicles and pointer prune it, and multi_mode renders
+another template. For those five the atom has no implementer: a build warning
+and a contract-only copy, so it compiles and refuses at runtime.
+
+Decisions:
+
+- **A fifth contract, not the punch's gate.** The kick lives in its own
+  `secondary_attack` section with its own damage, reach and cooldown; a
+  fighter may kick without punching, and J and K stay two attacks with two
+  cooldowns.
+- **One strike, shared.** The kick strikes through `StrikeAhead` like the
+  swing and the punch, not a third copy of #326's fix. Its overlap keeps its
+  pre-R4 center (0.6 of its reach ahead).
+- **The cooldown is a timestamp; the countdown stays readable.**
+  `_lastSecondaryTime` replaces the `_secondaryCooldown` field that `Update`
+  decremented. The controller micro's Step 3 schema prompt names
+  `_secondaryCooldown` among the fields `extra_*` bodies may reference, so
+  saved schemas may read it. It survives as a read-only property, the seconds
+  until the gate accepts the next kick (0 when it would), so those reads
+  compile and mean what they meant. A write no longer compiles (CS0200). The
+  prompt now says read-only (a prompt change, declared).
+- **`punch_heavy` plays only on an accepted kick** (Struck or Missed), never
+  on a refusal, as before R4 when the input checked the cooldown first.
+- **SecondaryAttack takes no parameters.** `damage`, `range` and `cooldown`
+  are the controller's serialized fields (30, 1.6 m, 0.7 s by default); a
+  cooldown here would be a second one. A saved schema that passes them is
+  named per build (`ignored_args`), never rewritten. Its duration is
+  `instant`: the `duration_param` it declared had no `duration` param.
+
+Evidence: `tests/test_secondary_attack_provider.py` (98 tests: variant split,
+per-variant gate and shared strike, one strike for a kick, a punch and a swing
+together, both input backends, reserved names, the Step 3 prompt, ability
+restoration from authored code, authored reads of `_secondaryCooldown`
+compiling and writes refused (Roslyn), the registry, lowerer, binding, retired
+args, generation with and without an implementer, punch-, melee-, gun- and
+grenade-only Players, an entity route, replay and drift, the ownership seam and
+its mutations, inventories, per-variant Roslyn compiles), and the Play Mode
+acceptance. `SecondaryAttackProviderPlayModeTests` runs every variant's
+kick-only kicker through the lowered atom, hosted by the generated
+`MatBehavior` (`entities[Mat].atoms` = `[SecondaryAttack, Despawn self]`), and
+through the gate, with a floor, a sword under the kicker, the kicker's own
+`TakeDamage`, a near enemy, a rig and an enemy 0.3 m behind (in reach, and
+nearer than the enemy ahead). Only the near enemy is struck, CoolingDown is
+refused through the gate, the resolver and the atom, the rig's root is struck
+once, a Missed kick logs nothing, `punch_heavy` plays once per accepted kick
+and never on a refusal, and neither the kicker nor the enemy behind is ever
+struck. The no-provider case covers no Player, a punch-only Player and a
+melee-only Player.
+
 ## Ownership and reachability
 
 - Schema-level atoms lower into `GameSequencer.Start`, hosted by every gameplay
@@ -685,8 +774,9 @@ gun-only Player.
   `ThrowGrenade` its grenade-provider gate (`shared_grenade_provider`),
   `MeleeAttack` its melee-provider gate (`shared_melee_provider`),
   `PrimaryAttack` its primary-attack-provider gate
-  (`shared_primary_attack_provider`), and movement, physics and avatar
-  ownership are unchanged.
+  (`shared_primary_attack_provider`), `SecondaryAttack` its
+  secondary-attack-provider gate (`shared_secondary_attack_provider`), and
+  movement, physics and avatar ownership are unchanged.
 
 ## Migration queue and compatibility
 
@@ -701,7 +791,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
-| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, `MeleeAttack` through `IMeleeProvider.TryMeleeAttack` and `PrimaryAttack` through `IPrimaryAttackProvider.TryPrimaryAttack`, in every variant that implements each; 19 controller atoms remain, one behavior per PR, with per-variant advancing tests |
+| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, `MeleeAttack` through `IMeleeProvider.TryMeleeAttack`, `PrimaryAttack` through `IPrimaryAttackProvider.TryPrimaryAttack` and `SecondaryAttack` through `ISecondaryAttackProvider.TrySecondaryAttack`, in every variant that implements each; 18 controller atoms remain, one behavior per PR, with per-variant advancing tests |
 | S7–S8 | Migrate legal board operations and rules progression through one owner |
 
 The audit does not alter schemas, atom names, aliases, emitted C#, GUIDs or scene
