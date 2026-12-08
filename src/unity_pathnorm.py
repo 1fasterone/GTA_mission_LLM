@@ -38,8 +38,11 @@ from __future__ import annotations
 
 import math
 
-# Matches the schema validator's coordinate clamp (unity_schema._clamp_points).
-_COORD_LIMIT = 2000.0
+from .unity_schema import MAX_WORLD_XZ
+
+# The schema validator's ground-plane clamp (unity_schema._clamp_points). Only
+# X/Z pass through this module's rotation, so altitude never needs it.
+_COORD_LIMIT = MAX_WORLD_XZ
 # Below these, P1 is considered already at the origin / already heading +Z.
 _EPS_POS = 1e-3   # meters
 _EPS_YAW = 1e-3   # degrees

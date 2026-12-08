@@ -456,18 +456,24 @@ class TestVerticalCorridor:
 
     def test_groups_are_parked_beside_the_fall_line_not_on_it(self):
         """The player must fall PAST stratified content, not through it. The
-        fall line is the player's own spawn column — which the exit platform
-        role moves off the world origin, since the platform itself occupies
-        the axis and the player stands in its doorway."""
+        fall line runs from the player's exit point down the drop course:
+        gates (AltitudeGates) ride it by design — they are what the player
+        flies through — and every other group is parked clear of it at its
+        own altitude (plans/pending/vertical-corridor-drop-course.md)."""
+        from src.unity_layout import _course_xz_at
         s = _skydive_schema()
         compute_layout(s)
-        px, _py, pz = _entity(s, "Player").instance_positions[0]
-        exempt = {"Player", "LandingPad", "CessnaCaravan"}   # platform + terminal
+        px, py, pz = _entity(s, "Player").instance_positions[0]
+        gates = sorted((p for p in _entity(s, "AltitudeGates").instance_positions),
+                       key=lambda p: -p[1])
+        line = [[px, py, pz]] + gates + [[0.0, 0.0, 0.0]]
+        exempt = {"Player", "LandingPad", "CessnaCaravan", "AltitudeGates"}
         for e in s.entities:
             if e.name in exempt or not e.instance_positions:
                 continue
+            ax, az = _course_xz_at(line, e.elevation)
             cx, cz = e.origin_offset
-            d = ((cx - px) ** 2 + (cz - pz) ** 2) ** 0.5
+            d = ((cx - ax) ** 2 + (cz - az) ** 2) ** 0.5
             assert d >= e.group_radius, f"{e.name} straddles the fall line"
 
     def test_ground_plane_still_covers_the_corridor_footprint(self):

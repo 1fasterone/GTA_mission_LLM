@@ -60,11 +60,13 @@ from .unity_layout_archetype import (
     LayoutArchetype,
     LayoutStrictError,
     corridor_height,
+    entity_altitude_band,
     entity_altitude_hint,
     is_climbable_entity,
     is_finish_gate_entity,
     is_ground_dweller,
     is_hazard_entity,
+    is_route_gate_entity,
     is_surface_dweller,
     is_terminal_entity,
     is_water_dweller,
@@ -172,6 +174,49 @@ _WATER_DEPTH_DEFAULT = 30.0
 # Gap between the exit platform's footprint and the player standing in its
 # doorway. Small on purpose: "attached to the platform", not "near it".
 _EXIT_PLATFORM_CLEARANCE = 1.5
+# The player starts JUST EXITED: this far below the platform's base (its
+# deck — the spawner snaps a model's base to its y), so the first frame is
+# clear of the platform's collider rather than inside or on top of it.
+_EXIT_DROP_BELOW_DECK = 3.0
+# The jump run's heading (yaw, degrees; 0 = +Z). The platform faces it, the
+# player starts aft of the platform facing the same way, and the drop course
+# opens along it. A convention, not evidence: no schema carries a heading.
+_JUMP_RUN_HEADING = 0.0
+# ── Drop course ──────────────────────────────────────────────────────────────
+# Metres a diver can move sideways per metre of fall. Like the climbing reach
+# (`_DEFAULT_REACH_DISTANCE`) this is an INVARIANT the course must satisfy —
+# every gate reachable from the one before it — overridable per project via
+# schema.meta. 0.5 is a conservative freefall track; a canopy glides further.
+_DEFAULT_GLIDE_RATIO = 0.5
+_GLIDE_META_KEYS = ("glide_ratio", "layout_glide_ratio")
+# Share of the glide budget one gate-to-gate step spends sideways; the rest is
+# margin, so a slightly slower diver still makes every turn.
+_COURSE_STEP_FRACTION = 0.8
+# Longest sideways leg between two gates. Past this a "turn" is a separate
+# course, and the whole weave (bounded by ~1.07 x step, see `_drop_course`)
+# stays well inside the ground footprint the terrain covers.
+_COURSE_MAX_STEP = 120.0
+# The one ground region a corridor bakes terrain for, and how far it extends
+# past the outermost laid-out content.
+_CORRIDOR_GROUND_REGION = "DropZoneGround"
+_CORRIDOR_GROUND_MARGIN = 30.0
+
+# ── Layout provenance (schema.meta) ──────────────────────────────────────────
+# Names of the world_spec regions the last layout pass wrote, so the next pass
+# replaces them instead of stacking a stale copy beside them (_attach_regions).
+_LAYOUT_REGIONS_KEY = "layout_regions"
+# {group: y} for every `elevation` the layout DERIVED (as opposed to one the
+# schema authored). `elevation` is both the intent channel a Step 3 fill can
+# author and the field every primitive writes its own answer into, so without
+# this record a second pass reads the first pass's output as authored intent
+# and keeps it — which is how a reloaded skydive kept altitudes the ±2000
+# clamp had already flattened. See compute_layout.
+_LAYOUT_ELEVATIONS_KEY = "layout_elevations"
+# The drop course a VerticalCorridor strung: {"groups": [gate group names],
+# "glide_ratio": g, "start": [x, y, z] | None}. Step 7 grades the course by
+# the same rule the layout built it to (`drop_course_violations`) instead of
+# re-deriving which gates belong to it and what glide it assumed.
+DROP_COURSE_KEY = "drop_course"
 # Which entity is the player is decided by unity_layout_archetype's
 # `pick_player_entity` (tag, then kind, then name) — see `player_rank` for why
 # a single strict gate was not enough.
@@ -1091,10 +1136,38 @@ def _regions_for(packable: list[EntitySpec],
 
 
 def _attach_regions(schema: UnitySchema, regions: list[WorldRegion]) -> None:
+    """Install this pass's regions, REPLACING the ones an earlier layout pass
+    wrote rather than appending beside them.
+
+    The generator re-runs the layout once models are resolved, so appending
+    stacked a stale copy of every region per pass — 11 -> 33 in one live
+    skydive run, 55 after a replay — and the terrain bake writes one tile per
+    region, the stale ones included. A region is this layout's own when its
+    name is in the `meta[_LAYOUT_REGIONS_KEY]` record of what the last pass
+    wrote, or is a region this pass is about to write again (the record did
+    not exist before this fix, so older schemas are cleaned by name). Regions
+    other passes wrote (the racetrack's) are kept, ahead of the layout's, in
+    the order they were in.
+
+    One legacy shape is also the layout's own: a region named after a schema
+    entity and covering exactly that entity (`_regions_for`'s one-per-group
+    convention). Without it, a schema saved before the record existed would
+    keep its stale per-group regions forever once a primitive stops writing
+    one region per group.
+    """
+    meta = schema.meta if isinstance(schema.meta, dict) else None
+    owned = {str(n) for n in ((meta or {}).get(_LAYOUT_REGIONS_KEY) or [])}
+    owned |= {r.name for r in regions}
+    entity_names = {e.name for e in schema.entities}
+    if meta is not None:
+        meta[_LAYOUT_REGIONS_KEY] = [r.name for r in regions]
     if schema.world_spec is None:
         schema.world_spec = WorldSpec(regions=regions)
     else:
-        schema.world_spec.regions = list(schema.world_spec.regions) + regions
+        kept = [r for r in schema.world_spec.regions
+                if r.name not in owned
+                and not (r.name in entity_names and list(r.entities) == [r.name])]
+        schema.world_spec.regions = kept + regions
 
 
 def _lift(pts: list[list[float]], y: float) -> list[list[float]]:
@@ -1104,28 +1177,243 @@ def _lift(pts: list[list[float]], y: float) -> list[list[float]]:
     return [[p[0], y, p[2]] for p in pts]
 
 
+def _glide_ratio(schema: UnitySchema) -> tuple[float, str]:
+    """Sideways metres per metre of fall the drop course is built to, and
+    where it came from. Schema override first (`meta.glide_ratio`), else the
+    named default — same shape as `_reach_distance`."""
+    meta = schema.meta if isinstance(schema.meta, dict) else {}
+    for key in _GLIDE_META_KEYS:
+        if key in meta:
+            try:
+                val = float(meta[key])
+            except (TypeError, ValueError):
+                continue
+            if val > 0.0:
+                return val, f"schema.meta[{key!r}]"
+    return _DEFAULT_GLIDE_RATIO, "named default _DEFAULT_GLIDE_RATIO"
+
+
+def _drop_course(n: int, top_y: float, floor_y: float, glide: float,
+                 origin: tuple[float, float] = (0.0, 0.0),
+                 heading_deg: float = _JUMP_RUN_HEADING,
+                 ) -> list[tuple[float, float, float, float]]:
+    """`n` gate slots (x, y, z, yaw) falling evenly from `top_y` to `floor_y`.
+
+    Slot 0 sits directly under `origin` (the player's exit point). Each next
+    slot steps sideways by a constant `step` — `_COURSE_STEP_FRACTION` of the
+    glide budget for one slot's drop, capped at `_COURSE_MAX_STEP` — at a
+    bearing that turns by the golden angle every gate. That is a sharp,
+    never-repeating turn per gate, and it is BOUNDED: the sum of n unit
+    vectors turning by phi has length |sin(n*phi/2) / sin(phi/2)| <= 1.07, so
+    the whole course stays within ~1.07 x step of the exit column however
+    many gates it carries. The first step opens along `heading_deg`.
+
+    Each yaw faces the direction of travel to the next gate (atan2(dx, dz),
+    the convention `_route_gate_pack` uses); the last gate keeps the yaw of
+    the step that reached it. Deterministic: no RNG.
+    """
+    if n <= 0:
+        return []
+    ox, oz = origin
+    if n == 1:
+        return [(round(ox, 3), round(top_y, 3), round(oz, 3),
+                 round(heading_deg, 3))]
+    dy = (top_y - floor_y) / (n - 1)
+    step = min(glide * dy * _COURSE_STEP_FRACTION, _COURSE_MAX_STEP)
+    base = math.radians(heading_deg)
+    xs, zs = [ox], [oz]
+    for i in range(n - 1):
+        bearing = base + i * _GOLDEN_ANGLE
+        xs.append(xs[-1] + step * math.sin(bearing))
+        zs.append(zs[-1] + step * math.cos(bearing))
+    out: list[tuple[float, float, float, float]] = []
+    yaw = heading_deg
+    for i in range(n):
+        if i < n - 1:
+            yaw = math.degrees(math.atan2(xs[i + 1] - xs[i], zs[i + 1] - zs[i]))
+        out.append((round(xs[i], 3), round(top_y - dy * i, 3), round(zs[i], 3),
+                    round(yaw, 3)))
+    return out
+
+
+def drop_course_violations(points: Sequence[Sequence[float]], glide: float,
+                           start: Optional[Sequence[float]] = None) -> list[str]:
+    """Every gate the one before it (or `start`, the exit point) cannot reach:
+    a gate not strictly below its predecessor, or one further sideways than
+    `glide` x the drop between them. [] for a flyable course.
+
+    The layout raises on the first of these (`_verify_drop_course`); Step 7
+    (src/unity_playability.py) reports all of them from the baked positions,
+    so both judge the course by one rule."""
+    chain = ([list(start)] if start is not None else []) + [list(p) for p in points]
+    out: list[str] = []
+    for i, (a, b) in enumerate(zip(chain, chain[1:])):
+        drop = float(a[1]) - float(b[1])
+        side = math.hypot(float(b[0]) - float(a[0]), float(b[2]) - float(a[2]))
+        if drop <= 1e-6:
+            out.append(f"step {i}: y={b[1]:g} is not below y={a[1]:g}")
+        elif side > glide * drop + 1e-6:
+            out.append(f"step {i}: {side:.1f} m sideways over a {drop:.1f} m "
+                       f"drop (ratio {side / drop:.2f} > glide {glide:g})")
+    return out
+
+
+def _verify_drop_course(points: Sequence[Sequence[float]], glide: float,
+                        project: str,
+                        start: Optional[Sequence[float]] = None) -> float:
+    """Enforce the course invariant; return the steepest sideways/drop ratio
+    used. Separate from `_drop_course` for the reason `_verify_hold_chain` is:
+    it judges the final geometry and is testable with a course that breaks
+    the rule."""
+    bad = drop_course_violations(points, glide, start)
+    if bad:
+        raise LayoutStrictError(
+            f"[layout.strict] VerticalCorridor produced an unflyable drop "
+            f"course for project {project!r}: {'; '.join(bad[:3])}. This is a "
+            "placement invariant — the layout refuses to emit a gate the "
+            "player cannot reach from the one before it.")
+    chain = ([list(start)] if start is not None else []) + [list(p) for p in points]
+    return max((math.hypot(b[0] - a[0], b[2] - a[2]) / (a[1] - b[1])
+                for a, b in zip(chain, chain[1:])), default=0.0)
+
+
+def _course_order(gates: list[EntitySpec]) -> list[tuple[EntitySpec, int]]:
+    """Every gate instance, in the order the course strings them.
+
+    Each group spreads its own `count` evenly over the course — instance k of
+    n sits at ideal position (k + 0.5) / n — and the groups are merged on
+    that position, so ring types interleave instead of running in blocks and
+    three checkpoints land near 1/6, 1/2 and 5/6 of the drop. Ties go to
+    `_band_order` (what a kind of thing is), then instance index. A finish
+    gate (`is_finish_gate_entity`) names the END of the route: its instances
+    take the last slots."""
+    rank = {e.name: i for i, e in enumerate(_band_order(gates))}
+    keyed: list[tuple[float, int, int, EntitySpec]] = []
+    for e in gates:
+        n = max(1, e.count)
+        finish = is_finish_gate_entity(e)
+        for k in range(n):
+            keyed.append((1.0 if finish else (k + 0.5) / n, rank[e.name], k, e))
+    keyed.sort(key=lambda t: (t[0], t[1], t[2]))
+    return [(e, k) for _t, _r, k, e in keyed]
+
+
+def _course_xz_at(line: Sequence[Sequence[float]], y: float) -> tuple[float, float]:
+    """Where the course line is at altitude `y`: linear between the two
+    points that bracket it, clamped to the ends. `line` falls monotonically
+    (exit point, gates, terminal point)."""
+    if y >= line[0][1]:
+        return float(line[0][0]), float(line[0][2])
+    for a, b in zip(line, line[1:]):
+        if a[1] >= y >= b[1]:
+            span = a[1] - b[1]
+            t = 0.0 if span <= 1e-9 else (a[1] - y) / span
+            return (float(a[0]) + (float(b[0]) - float(a[0])) * t,
+                    float(a[2]) + (float(b[2]) - float(a[2])) * t)
+    return float(line[-1][0]), float(line[-1][2])
+
+
+def _spreads_in_corridor(entity: EntitySpec, is_water: bool) -> bool:
+    """A group whose `count` means "this many of these around the drop" —
+    scatter placement, scenery relationship — rather than a shape (ring,
+    line, grid) or a squad that belongs together. Water dwellers keep their
+    own home below the surface plane."""
+    return (entity.placement == "scatter" and entity.count > 1
+            and spatial_relationship_of(entity) == "scenery_distributed"
+            and not (is_water and is_water_dweller(entity)))
+
+
+def _spread_through_band(entity: EntitySpec, lo: float, hi: float,
+                         line: Sequence[Sequence[float]], clearance: float,
+                         theta0: float,
+                         footprints: Optional[Mapping[str, float]]
+                         ) -> Optional[list[list[float]]]:
+    """One altitude per instance, evenly through [lo, hi], each parked beside
+    the course line at that altitude on a golden-angle bearing, at least
+    `clearance` out (a Vogel spiral outward from there, so the group fans
+    round the course instead of lining up on one side).
+
+    Returns None when the band is too thin to give every instance its own
+    altitude at the group's spacing — the caller then keeps the group at one
+    anchor, packed by the scatter sampler, rather than overlapping it."""
+    n = max(1, entity.count)
+    eff = _effective_spacing(entity, footprints)
+    if n > 1 and (hi - lo) / n < eff:
+        return None
+    pts: list[list[float]] = []
+    for k in range(n):
+        y = hi - (hi - lo) * (k + 0.5) / n
+        cx, cz = _course_xz_at(line, y)
+        a = theta0 + k * _GOLDEN_ANGLE
+        r = clearance + eff * math.sqrt(k)
+        pts.append([round(cx + r * math.cos(a), 3), round(y, 3),
+                    round(cz + r * math.sin(a), 3)])
+    return pts
+
+
+def _corridor_ground_region(schema: UnitySchema, groups: list[EntitySpec],
+                            footprints: Optional[Mapping[str, float]]
+                            ) -> WorldRegion:
+    """ONE ground region under the whole drop.
+
+    The per-group regions every other primitive writes become one terrain
+    tile each, and in a corridor most groups are in the air: the skydive run
+    baked eleven ~16 m tiles, most of them under rings 2 km up, and no
+    ground anywhere else. The terminal plane is one surface, so it is one
+    region, covering every laid-out instance (plus its body) and the course
+    column, with `_CORRIDOR_GROUND_MARGIN` beyond."""
+    xs: list[float] = [0.0]
+    zs: list[float] = [0.0]
+    for e in groups:
+        body = _instance_body_radius(e, footprints)
+        for p in e.instance_positions:
+            xs += [p[0] - body, p[0] + body]
+            zs += [p[2] - body, p[2] + body]
+    m = _CORRIDOR_GROUND_MARGIN
+    name = _CORRIDOR_GROUND_REGION
+    if any(e.name == name for e in schema.entities):
+        name += "Region"
+    return WorldRegion(
+        name=name, entities=[e.name for e in groups],
+        bounds=[round(min(xs) - m, 3), round(min(zs) - m, 3),
+                round(max(xs) + m, 3), round(max(zs) + m, 3)])
+
+
 def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
                               footprints: Optional[dict[str, float]]
                               ) -> list[str]:
     """Lay the scene out as a drop corridor of height H.
 
       - The EXIT PLATFORM — the thing the player jumps from — takes the top of
-        the corridor (y = H) and the player spawn is attached beside it. Left
-        to footprint-size stratification the jump ship sank below its own
-        jumper; the role overrides that ordering for both.
-      - Player spawns at the TOP (y = H), on the drop axis when there is no
-        exit platform, or in the platform's doorway when there is.
-      - Non-player groups are stratified down the corridor BELOW the exit
-        platform: any group carrying its own altitude data keeps it, the rest
-        are spread evenly across
-        [_CORRIDOR_BAND_FLOOR, _CORRIDOR_BAND_TOP] * H. Nothing lands at y = 0
-        by default — that flattening is the bug this primitive exists to fix.
+        the corridor (y = H), facing the jump run (`_JUMP_RUN_HEADING`). The
+        player starts JUST EXITED: aft of the platform's real body, a few
+        metres below its deck, facing the same way — clear of its collider.
+        (It used to stand `group_radius + 1.5 m` from the platform's pivot,
+        and a 27 m aircraft sized as a 1.2 m primitive put the player inside
+        the fuselage.) With no platform the player spawns at H on the axis.
+      - GATES (`is_route_gate_entity`: rings, checkpoints, finish arches) form
+        ONE drop course down the stratification band
+        [_CORRIDOR_BAND_FLOOR, _CORRIDOR_BAND_TOP] * H: every gate instance
+        gets its own slot, ring types interleave (`_course_order`), and each
+        gate is reachable from the one before it within the glide ratio
+        (`_drop_course`, enforced by `_verify_drop_course`). Banding gates per
+        GROUP piled 14 rings into one 5 m clump at one altitude.
+      - SCENERY that is "this many around the drop" (`_spreads_in_corridor`:
+        clouds, updrafts) spreads one instance per altitude through its band
+        — the brief's own figures when the sidecar has them
+        (`entity_altitude_band`), else the course span — fanned round the
+        course line, clear of the gates.
+      - Everything else (formations, shaped groups, singles) is stratified as
+        before: an authored elevation, a schema altitude hint, the brief's
+        band, or a water-dweller's depth wins; otherwise evenly spaced band
+        centres by `_band_order`, shaped by authored course zones. Each is
+        parked beside the COURSE line at its own altitude, so the player
+        falls past it rather than through it.
       - The terminal plane is the ground (y = 0), or a water SURFACE at y = 0
         when medium == "water", in which case the things that live in the
-        water hang below it at negative y.
-      - The goal/landing entity is pinned to the terminal plane on the drop
-        axis, directly under the player's exit point; other surface groups
-        pack around it with the existing circle packer.
+        water hang below it at negative y. The goal is pinned to it on the
+        drop axis; other surface groups pack around it. The corridor writes
+        ONE ground region for the terrain bake (`_corridor_ground_region`).
 
     Deterministic: fixed sort order, fixed golden-angle bearings, no RNG
     beyond the existing seeded scatter jitter. Same contract as ArenaPlane —
@@ -1160,11 +1448,12 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
     surface_y = 0.0
     is_water  = arch.medium == "water"
     top_y     = round(height, 3)
+    heading   = _JUMP_RUN_HEADING
 
     # ── Exit platform: the top of the corridor belongs to it ─────────────────
     platform, why_platform = pick_exit_platform(schema, player, corridor,
                                                 arch.medium)
-    spawn_x = 0.0
+    spawn_x, spawn_z, spawn_y = 0.0, 0.0, top_y
     if platform is not None:
         corridor = [e for e in corridor if e is not platform]
         platform.origin_offset = [0.0, 0.0]
@@ -1173,42 +1462,142 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
                             0.0, 0.0,
                             (footprints or {}).get(platform.name, 0.0) * platform.scale),
             top_y)
+        platform.instance_yaws = [heading] * len(platform.instance_positions)
         _set_elevation(platform, top_y)
-        # The player stands in its doorway: clear of the platform's own
-        # footprint, but attached to it rather than parked somewhere else.
-        spawn_x = round(platform.group_radius
-                        + (player.group_radius if player is not None else 0.0)
-                        + _EXIT_PLATFORM_CLEARANCE, 3)
+        # Just exited: aft of the platform's real body along the jump run,
+        # below its deck — attached to it, never inside it.
+        back = (_instance_body_radius(platform, footprints)
+                + (_instance_body_radius(player, footprints)
+                   if player is not None else 0.0)
+                + _EXIT_PLATFORM_CLEARANCE)
+        spawn_x = round(-back * math.sin(math.radians(heading)), 3)
+        spawn_z = round(-back * math.cos(math.radians(heading)), 3)
+        spawn_y = round(top_y - _EXIT_DROP_BELOW_DECK, 3)
         msgs.append(
             f"Exit platform '{platform.name}' takes the corridor top "
-            f"(y={top_y:g}) — signal: {why_platform}")
+            f"(y={top_y:g}, heading {heading:g}°) — signal: {why_platform}")
 
-    # ── Player: top of the corridor, attached to the platform if there is one ─
+    # ── Player: top of the corridor, just out of the platform if there is one ─
     if player is not None:
-        player.origin_offset = [spawn_x, 0.0]
+        player.origin_offset = [spawn_x, spawn_z]
         player.instance_positions = _lift(
             _bake_positions(player, _effective_spacing(player, footprints),
-                            spawn_x, 0.0,
+                            spawn_x, spawn_z,
                             (footprints or {}).get(player.name, 0.0) * player.scale),
-            top_y)
-        _set_elevation(player, top_y)
-        where = (f"attached to '{platform.name}' at x={spawn_x:g}"
+            spawn_y)
+        if platform is not None:
+            player.instance_yaws = [heading] * len(player.instance_positions)
+        _set_elevation(player, spawn_y)
+        where = (f"just exited '{platform.name}': {abs(spawn_z):g} m aft, "
+                 f"{_EXIT_DROP_BELOW_DECK:g} m below its deck"
                  if platform is not None else "on the drop axis")
         msgs.append(
             f"Player group '{player.name}' spawns at the top of the corridor "
-            f"(y={top_y:g}, {where}) instead of standing on the terminal plane")
+            f"(y={spawn_y:g}, {where}) instead of standing on the terminal plane")
 
-    # ── Corridor content: stratified below the top, never all at y = 0 ───────
+    goal = pick_goal_entity(terminal)
+    goal_xz: Optional[tuple[float, float]] = (0.0, 0.0) if goal is not None else None
+    band_hi, band_lo = height * _CORRIDOR_BAND_TOP, height * _CORRIDOR_BAND_FLOOR
+    zones = _course_zones(schema)
+
+    # ── Drop course: every gate instance gets its own slot ────────────────────
+    # A gate with explicit altitude intent (authored elevation, or a figure
+    # in its own text) keeps that altitude below, same rule as before the
+    # course existed; the course strings the rest.
+    gates = [e for e in corridor
+             if is_route_gate_entity(e) and _authored_elevation(e) is None
+             and entity_altitude_hint(e) is None
+             and not (is_water and is_water_dweller(e))]
+    order = _course_order(gates)
+    glide, why_glide = _glide_ratio(schema)
+    slots = _drop_course(len(order), band_hi, band_lo, glide,
+                         origin=(spawn_x, spawn_z), heading_deg=heading)
+    if order:
+        per_group: dict[str, list[tuple[float, float, float, float]]] = {}
+        for (e, _k), slot in zip(order, slots):
+            per_group.setdefault(e.name, []).append(slot)
+        for e in gates:
+            mine = per_group.get(e.name, [])
+            e.instance_positions = [[x, y, z] for x, y, z, _yaw in mine]
+            e.instance_yaws = [yaw for _x, _y, _z, yaw in mine]
+            cx, cz, r = _measure_baked(e)
+            e.origin_offset = [round(cx, 3), round(cz, 3)]
+            e.group_radius = round(r, 3)
+            _set_elevation(e, mine[0][1])
+        start = [spawn_x, spawn_y, spawn_z] if player is not None else None
+        worst = _verify_drop_course([s[:3] for s in slots], glide,
+                                    schema.project_name, start)
+        if isinstance(schema.meta, dict):
+            schema.meta[DROP_COURSE_KEY] = {
+                "groups": [e.name for e in gates], "glide_ratio": glide,
+                "start": start}
+        step = max((math.hypot(b[0] - a[0], b[2] - a[2])
+                    for a, b in zip(slots, slots[1:])), default=0.0)
+        msgs.append(
+            f"Drop course: {len(slots)} gate(s) from {len(gates)} group(s) "
+            f"({', '.join(e.name for e in gates)}) interleaved from "
+            f"y={slots[0][1]:g} down to y={slots[-1][1]:g}; {step:.1f} m "
+            f"sideways per gate, steepest step {worst:.2f} of glide "
+            f"{glide:g} ({why_glide})")
+        if zones:
+            msgs.append(
+                f"{len(zones)} authored course zone(s) shape the stratified "
+                "groups only — the drop course keeps its gates in sequence")
+    elif (isinstance(schema.meta, dict)
+          and not any(is_route_gate_entity(e) for e in preplaced)):
+        # No course this pass and none baked by an earlier one: a stale
+        # record would have Step 7 grade gates that are no longer a course.
+        schema.meta.pop(DROP_COURSE_KEY, None)
+
+    line: list[tuple[float, float, float]] = [(spawn_x, spawn_y, spawn_z)]
+    line += [(x, y, z) for x, y, z, _yaw in slots]
+    end_xz = goal_xz if goal_xz is not None else (line[-1][0], line[-1][2])
+    line.append((end_xz[0], surface_y, end_xz[1]))
+    gate_clear = max((_instance_body_radius(e, footprints) for e in gates),
+                     default=0.0)
+
+    # ── Scenery: one altitude per instance through its band ───────────────────
+    gate_names = {e.name for e in gates}
+    rest_corridor = [e for e in corridor if e.name not in gate_names]
+    spread: list[str] = []
+    banded_groups: list[EntitySpec] = []
+    for i, e in enumerate(_band_order(rest_corridor)):
+        band = entity_altitude_band(schema, e, height)
+        if (not _spreads_in_corridor(e, is_water)
+                or _authored_elevation(e) is not None
+                or entity_altitude_hint(e) is not None):
+            banded_groups.append(e)
+            continue
+        lo, hi = (band[0], band[1]) if band is not None else (band_lo, band_hi)
+        clearance = (gate_clear + _instance_body_radius(e, footprints)
+                     + _CORRIDOR_LANE_CLEARANCE)
+        pts = _spread_through_band(e, lo, hi, line, clearance,
+                                   (i + 0.5) * _GOLDEN_ANGLE, footprints)
+        if pts is None:
+            banded_groups.append(e)
+            continue
+        e.instance_positions = pts
+        cx, cz, r = _measure_baked(e)
+        e.origin_offset = [round(cx, 3), round(cz, 3)]
+        e.group_radius = round(r, 3)
+        _set_elevation(e, pts[0][1])
+        src = band[2] if band is not None else "course span"
+        spread.append(f"{e.name} {lo:g}–{hi:g} m ({src})")
+    if spread:
+        msgs.append(
+            f"Spread {len(spread)} scenery group(s) through their altitude "
+            f"band around the course ({'; '.join(spread)})")
+
+    # ── Everything else: stratified, parked beside the course ─────────────────
     # Authored course.zones (docs/COURSE_ARCHETYPE_LAYERS.md), interpreted
     # HERE along the DROP axis: t = this group's normalized position within
     # the stratification band [_CORRIDOR_BAND_FLOOR, _CORRIDOR_BAND_TOP] --
     # so a "dip" zone near the bottom of the fall (a downdraft pocket) pulls
     # affected content further down, "ripple" oscillates it, "rough" jitters
     # it. Only applied to the DEFAULT case -- an authored elevation, a schema
-    # altitude hint, or a water-dweller's submerged depth are all explicit
-    # intent and keep winning outright, same rule as before zones existed.
-    zones = _course_zones(schema)
-    ordered = _band_order(corridor)
+    # altitude hint, a brief band, or a water-dweller's submerged depth are
+    # all explicit intent and keep winning outright.
+    ordered = _band_order(banded_groups)
     span = _CORRIDOR_BAND_TOP - _CORRIDOR_BAND_FLOOR
     banded: list[str] = []
     zoned: list[str] = []
@@ -1218,12 +1607,16 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
         frac = _CORRIDOR_BAND_TOP - span * (i / max(1, len(ordered) - 1))
         authored = _authored_elevation(e)
         hint = entity_altitude_hint(e)
+        band = entity_altitude_band(schema, e, height)
         if authored is not None:
             y = round(authored, 3)
             band_why = f"{e.name}@{y:g}(authored)"
         elif hint is not None:
             y = round(max(0.0, min(height, hint)), 3)
             band_why = f"{e.name}@{y:g}(schema)"
+        elif band is not None:
+            y = round((band[0] + band[1]) / 2.0, 3)
+            band_why = f"{e.name}@{y:g}(brief)"
         elif is_water and is_water_dweller(e):
             # Below the surface plane: this group's home is the medium
             # itself -- e.g. a "dip" zone here is a real thermocline/trench
@@ -1254,11 +1647,13 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
                     zoned.append(e.name)
         banded.append(band_why)
 
-        # Parked beside the drop axis, one golden-angle step per group, so the
-        # player falls PAST content instead of spawning inside it.
+        # Parked beside the course line at this altitude, one golden-angle
+        # step per group, so the player falls PAST content instead of
+        # through it — and never on top of a gate.
         theta  = i * _GOLDEN_ANGLE
-        lane_r = e.group_radius + _CORRIDOR_LANE_CLEARANCE
-        cx, cz = lane_r * math.cos(theta), lane_r * math.sin(theta)
+        lane_r = e.group_radius + gate_clear + _CORRIDOR_LANE_CLEARANCE
+        ax, az = _course_xz_at(line, y)
+        cx, cz = ax + lane_r * math.cos(theta), az + lane_r * math.sin(theta)
         e.origin_offset = [round(cx, 3), round(cz, 3)]
         e.instance_positions = _lift(
             _bake_positions(e, _effective_spacing(e, footprints), cx, cz,
@@ -1275,7 +1670,6 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
             f"axis to {len(zoned)} group's elevation ({', '.join(zoned)})")
 
     # ── Terminal plane ───────────────────────────────────────────────────────
-    goal = pick_goal_entity(terminal)
     seed_circles: list[tuple[float, float, float]] = [
         _preplaced_circle(e, footprints) for e in preplaced
     ]
@@ -1297,9 +1691,9 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
 
     others = [e for e in terminal if e is not goal]
     if others:
-        slots = _pack_groups(others, seed_circles, footprints)
+        slots_xz = _pack_groups(others, seed_circles, footprints)
         for e in others:
-            cx, cz, _r = slots[e.name]
+            cx, cz, _r = slots_xz[e.name]
             e.origin_offset = [round(cx, 3), round(cz, 3)]
             e.instance_positions = _lift(
                 _bake_positions(e, _effective_spacing(e, footprints), cx, cz,
@@ -1318,7 +1712,14 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
             f"Water surface plane at y={surface_y:g}; medium inhabitants hang "
             f"below it (down to y=-{_WATER_DEPTH_DEFAULT:g})")
 
-    _attach_regions(schema, _regions_for(packable, preplaced))
+    ground = _corridor_ground_region(
+        schema, [e for e in list(packable) + list(preplaced)
+                 if e.instance_positions], footprints)
+    _attach_regions(schema, [ground])
+    msgs.append(
+        f"One ground region '{ground.name}' under the whole drop "
+        f"({ground.bounds[2] - ground.bounds[0]:.0f} x "
+        f"{ground.bounds[3] - ground.bounds[1]:.0f} m)")
     return msgs
 
 
@@ -2213,15 +2614,80 @@ def compute_layout(
         msgs.append(
             f"WARNING: {len(_pre_zones)} authored course "
             f"zone(s) have no effect -- {arch.name} doesn't interpret them yet")
+    derived = _forget_own_elevations(schema, layoutable)
     if arch.name == "VerticalCorridor":
-        return msgs + _layout_vertical_corridor(schema, arch, footprints)
-    if arch.name == "BoundedVolume":
-        return msgs + _layout_bounded_volume(schema, arch, footprints)
-    if arch.name == "VerticalSurface":
-        return msgs + _layout_vertical_surface(schema, arch, footprints)
-    if arch.name == "UISurface":
-        return msgs + _layout_ui_board(schema, arch, footprints)
-    return msgs + _layout_arena_plane(schema, footprints, image_landmarks)
+        msgs += _layout_vertical_corridor(schema, arch, footprints)
+    elif arch.name == "BoundedVolume":
+        msgs += _layout_bounded_volume(schema, arch, footprints)
+    elif arch.name == "VerticalSurface":
+        msgs += _layout_vertical_surface(schema, arch, footprints)
+    elif arch.name == "UISurface":
+        msgs += _layout_ui_board(schema, arch, footprints)
+    else:
+        msgs += _layout_arena_plane(schema, footprints, image_landmarks)
+    _record_own_elevations(schema, derived)
+    return msgs
+
+
+def _forget_own_elevations(schema: UnitySchema,
+                           layoutable: list[EntitySpec]) -> set[str]:
+    """Clear the elevations an EARLIER layout pass derived for every group
+    this pass is about to lay out again, and return the names of the groups
+    whose elevation this pass will derive (rather than read as authored).
+
+    A group still carrying baked `instance_positions` is preplaced — the pass
+    keeps its positions, so its elevation is left exactly as it is. For the
+    rest: an elevation equal to the `_LAYOUT_ELEVATIONS_KEY` record is this
+    layout's own output and is reset to 0 so the primitive re-derives it from
+    the evidence; any OTHER non-zero elevation is authored intent and stays
+    (dropping a stale record entry for it). Tolerance is the 1e-3 m rounding
+    every primitive applies when it writes.
+    """
+    meta = schema.meta if isinstance(schema.meta, dict) else {}
+    record = meta.get(_LAYOUT_ELEVATIONS_KEY)
+    record = dict(record) if isinstance(record, dict) else {}
+    derived: set[str] = set()
+    for e in layoutable:
+        if e.instance_positions:
+            continue
+        own = record.get(e.name)
+        try:
+            own_y = None if own is None else float(own)
+        except (TypeError, ValueError):
+            own_y = None
+        if own_y is not None and abs(e.elevation - own_y) <= 1e-3:
+            e.elevation = 0.0
+        if abs(e.elevation) <= 1e-6:
+            derived.add(e.name)
+    return derived
+
+
+def _record_own_elevations(schema: UnitySchema, derived: set[str]) -> None:
+    """Write `_LAYOUT_ELEVATIONS_KEY` for the groups this pass derived an
+    elevation for (see `_forget_own_elevations`). A derived elevation of 0 —
+    every ground group — is not recorded, so a ground game's meta stays
+    exactly as it was; the key is removed once it would be empty."""
+    if not isinstance(schema.meta, dict):
+        return
+    raw = schema.meta.get(_LAYOUT_ELEVATIONS_KEY)
+    record = dict(raw) if isinstance(raw, dict) else {}
+    for e in schema.entities:
+        if e.name not in derived:
+            continue
+        if abs(e.elevation) > 1e-6:
+            record[e.name] = round(e.elevation, 3)
+        else:
+            record.pop(e.name, None)
+    # An authored elevation is never the layout's own: a stale entry for a
+    # group that now carries authored intent must not survive to the next pass.
+    for e in schema.entities:
+        if (e.name in record and e.name not in derived
+                and not e.instance_positions):
+            record.pop(e.name, None)
+    if record:
+        schema.meta[_LAYOUT_ELEVATIONS_KEY] = dict(sorted(record.items()))
+    else:
+        schema.meta.pop(_LAYOUT_ELEVATIONS_KEY, None)
 
 
 _TOPDOWN_PLAYER_ANCHOR = (-6.0, -4.5)

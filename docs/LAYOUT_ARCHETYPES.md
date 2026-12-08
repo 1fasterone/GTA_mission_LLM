@@ -206,9 +206,12 @@ conflicting one.
   figure anywhere, the named default (`_CORRIDOR_HEIGHT_DEFAULT`, 4000 m) **with a
   warning**.
 - The **exit platform** — the thing the player jumps from — takes **y = H**,
-  and the player spawn is attached beside it, clear of its footprint. Without
-  the role, footprint-size stratification parked the jump ship *below* its own
-  jumper. Detected in priority order:
+  facing the jump run (`_JUMP_RUN_HEADING`, +Z). The player starts **just
+  exited**: aft of the platform's real body (measured footprint once models
+  are resolved), `_EXIT_DROP_BELOW_DECK` below its deck, facing the same way —
+  never inside or on top of it. Without the role, footprint-size
+  stratification parked the jump ship *below* its own jumper. Detected in
+  priority order:
   1. **relation** — the schema states it ("the player exits a Cessna Caravan")
      and the phrase matches an entity's name or model hint
   2. **kind** — a `vehicle`/`aircraft` in a vertical+air layout
@@ -216,15 +219,43 @@ conflicting one.
 
   At most one entity ever takes the role, and the winning signal is logged. No
   platform is a fine outcome: the player just spawns unattached at the top.
-- Non-player groups are stratified across `[0.15, 0.85] * H` — below the exit
-  platform — or keep an altitude their own text pins them to. Nothing lands at
-  y = 0 by default.
-- Groups are parked one golden-angle step apart, offset from the drop axis by
-  their own footprint radius, so the player falls **past** content.
+- **Gates** (`is_route_gate_entity`: rings, checkpoints, finish arches) form
+  **one drop course** down `[0.15, 0.85] * H`. Every gate instance gets its own
+  altitude slot; each group spreads its own count evenly over the course and
+  the groups interleave on that position (`_course_order`), so three
+  checkpoints land near 1/6, 1/2 and 5/6 of the drop and ring types never run
+  in blocks. Slot 0 is straight under the exit point; each next gate steps
+  sideways at a golden-angle bearing by `_COURSE_STEP_FRACTION` of the glide
+  budget, which keeps the whole weave within ~1.07 steps of the exit column.
+  **Invariant:** every gate is reachable from the one before within the glide
+  ratio (`_DEFAULT_GLIDE_RATIO` 0.5, override `schema.meta.glide_ratio`) —
+  `_verify_drop_course` raises `[layout.strict]` otherwise, and Step 7 grades
+  the baked course by the same rule (`meta.drop_course`). Gates face the
+  direction of travel (`instance_yaws`). A gate group with explicit altitude
+  intent keeps it instead. Course zones shape the stratified groups only.
+- **Scenery** that is "this many of these around the drop" (scatter placement,
+  `scenery_distributed`) spreads one instance per altitude through its band —
+  the brief's own figures when the sidecar names the entity
+  (`entity_altitude_band`: "cloud banks layered between 2500 m and 3200 m"),
+  else the course span — fanned round the course line, clear of the gates.
+- Other groups (formations, shaped groups, singles) are stratified across
+  `[0.15, 0.85] * H`, or keep an authored elevation, an altitude their own
+  text pins them to, or the brief's band. Each is parked one golden-angle
+  step beside the **course line** at its own altitude, so the player falls
+  **past** content. Nothing lands at y = 0 by default.
 - The terminal plane is the ground (y = 0), or a water **surface** at y = 0
   when `medium == "water"` — in which case the things that live in the water
   hang below it.
 - The goal/landing entity is pinned to the terminal plane under the drop axis.
+- The corridor writes **one ground region** (`DropZoneGround`) covering every
+  laid-out instance, so the terrain bake makes one tile under the whole drop
+  instead of one per (mostly airborne) group.
+- Re-layout: the generator re-lays the **whole** corridor with measured,
+  clamp/fit-aware footprints (Tier A authored groups excepted), because its
+  groups are placed relative to each other. `meta.layout_elevations` records
+  which elevations the layout derived, so a second pass never mistakes its own
+  output for authored intent. Altitudes are clamped at `MAX_ALTITUDE_M`
+  (12,000 m, = the corridor maximum); ground extent at `MAX_WORLD_XZ` (±2000).
 
 ## VerticalSurface
 

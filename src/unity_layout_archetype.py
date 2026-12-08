@@ -94,7 +94,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Protocol, Sequence, TypeVar
 
 from .atom_bindings import gameplay_scenes
-from .unity_schema import is_embodied
+from .unity_schema import MAX_ALTITUDE_M, is_embodied
 from .unity_spatial_facts import (UNIT_ALTERNATION, UNIT_TO_M, match_facts,
                                   spatial_facts_of)
 
@@ -285,9 +285,11 @@ _TOPOLOGY_DEFAULT = "traverse"
 # A racetrack's elevation changes run to a few metres; real altitude banding
 # starts far above that. Below this, y-data is terrain relief, not a corridor.
 _ALTITUDE_EVIDENCE_M = 50.0
-# Corridor heights outside this range are a parse artefact, not a design.
+# Corridor heights outside this range are a parse artefact, not a design. The
+# ceiling IS the schema's altitude clamp: a corridor taller than what a saved
+# schema can hold lays out correctly in memory and collapses on reload.
 _CORRIDOR_HEIGHT_MIN = 20.0
-_CORRIDOR_HEIGHT_MAX = 12_000.0
+_CORRIDOR_HEIGHT_MAX = MAX_ALTITUDE_M
 # Named default when the schema carries no altitude at all — a standard
 # civilian jump-run exit altitude, high enough that stratified bands are real
 # separations rather than a stack of near-identical y values.
@@ -2302,12 +2304,77 @@ def entity_altitude_hint(entity) -> Optional[float]:
     return round(max(r[0] for r in readings), 3)
 
 
+def _name_phrase_re(name: str) -> Optional[re.Pattern[str]]:
+    """Whole-word pattern for an entity's CamelCase name as prose, tolerating a
+    plural on the last word: "CloudBank" matches "cloud bank" and "cloud
+    banks". None for a name with no letters."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
+    words = [w for w in re.split(r"[^a-zA-Z0-9]+", spaced.lower()) if w]
+    if not words:
+        return None
+    head = r"\s+".join(re.escape(w) for w in words[:-1])
+    last = re.escape(words[-1]) + r"(?:s|es)?"
+    body = (head + r"\s+" + last) if head else last
+    return re.compile(r"(?<![a-z0-9])" + body + r"(?![a-z0-9])")
+
+
+def entity_altitude_band(schema, entity, ceiling: float
+                         ) -> Optional[tuple[float, float, str]]:
+    """(low, high, why) altitude band the BRIEF states for this entity, read
+    from the spatial-fact sidecar (src/unity_spatial_facts.py), or None.
+
+    The schema-fill routinely drops a brief's per-entity figures — the
+    SkyDive brief said "CloudBank: soft white cloud banks layered between
+    2500 m and 3200 m" and the fill left CloudBank no description at all, so
+    the corridor stratified the clouds at 1000 m. Same tier-2 recovery
+    `_schema_height` applies to the corridor's own height.
+
+    A fact belongs to the entity when its referent window names it (the
+    CamelCase name as words, last word optionally plural) BEFORE the first
+    figure in the window — the noun that owns a number leads it ("cloud
+    banks layered between 2500 m", "a nerve cluster 900m up"). A noun after
+    the figure belongs to a different clause: the corpus sweep caught
+    "aircraft at 4000 m, above the cloud layer" giving a Cloud entity the
+    aircraft's altitude. Its band is every figure the brief stated in the
+    SAME sentence as such a fact — "between 2500 m and 3200 m" is two facts,
+    and only the first referent window reaches back to the noun. Grouping by
+    sentence decides nothing on its own: a sentence contributes only after
+    one of its referents named the entity. Figures outside (0, ceiling] are
+    not altitudes inside this scene and are ignored; None when nothing
+    usable remains.
+    """
+    pattern = _name_phrase_re(getattr(entity, "name", "") or "")
+    if pattern is None:
+        return None
+    facts = spatial_facts_of(schema)
+
+    def _leads(text: str) -> bool:
+        first_figure = re.search(r"\d", text)
+        lead = text[:first_figure.start()] if first_figure else text
+        return bool(pattern.search(lead.lower()))
+
+    named = [f for f in facts if _leads(f.referent_text)]
+    if not named:
+        return None
+    sentences = {f.evidence_sentence for f in named}
+    values = sorted({f.value_m for f in facts
+                     if f.evidence_sentence in sentences
+                     and 0.0 < f.value_m <= ceiling})
+    if not values:
+        return None
+    lo, hi = values[0], values[-1]
+    why = (f"brief states {lo:g}–{hi:g} m" if hi > lo
+           else f"brief states {lo:g} m")
+    return round(lo, 3), round(hi, 3), f"{why} ({named[0].referent_text!r})"
+
+
 __all__ = [
     "LayoutArchetype", "LayoutStrictError", "select_archetype",
     "corridor_height", "volume_height", "surface_height",
     "is_climbable_entity", "is_hazard_entity", "pick_wall_surface",
     "entity_altitudes",
-    "entity_altitude_hint", "is_terminal_entity", "is_goal_entity",
+    "entity_altitude_hint", "entity_altitude_band", "is_terminal_entity",
+    "is_goal_entity",
     "goal_rank", "pick_goal_entity", "is_water_dweller", "is_ground_dweller",
     "is_surface_dweller", "is_surface_entity", "pick_exit_platform",
     "player_rank", "pick_player_entity",
