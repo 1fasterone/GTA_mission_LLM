@@ -40,6 +40,14 @@ old recording had no body overlap. It moves because every packed circle now
 reserves a body, so the radii, the biggest-first order and the spiral step all
 change.
 
+One region was corrected afterwards, not re-recorded: racing `RivalDrones`.
+Its rectangle had picked up the packer's reserved radius (3.231) instead of
+its `group_radius` (6.0). That broke the invariant every other recorded region
+keeps, before and after that re-record: a region is `origin_offset ±
+group_radius`. ArenaPlane now builds regions with `_regions_for`, like the
+other archetypes. Only that one `bounds` entry changed; entities, terrain
+bounds and the file list did not.
+
 It stores a file LIST rather than a byte hash, and is compared with floats
 rounded to 1e-6: generated `.unity` text embeds float64 positions, and
 `math.sin`/`cos` differ in their last bits between platforms — a ring of drones
