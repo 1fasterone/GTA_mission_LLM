@@ -787,7 +787,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | Follow-up | Required change before claiming completion |
 | --- | --- |
 | S0 vocabulary/alias review | Done in R1: one owner per token, dialog/escort helpers registered, six capability placeholders retired |
-| S1–S2 | Done (#284, #285, `c239ac8`, R0): selected rendered C# APIs extracted with Roslyn, copied API tables removed. Authored fragments proven unable to compile are rejected and recorded by `unity_authored_reject` (rules 1-4), never restored or rewritten |
+| S1–S2 | Done (#284, #285, `c239ac8`, R0): selected rendered C# APIs extracted with Roslyn, copied API tables removed. Authored fragments proven unable to compile are rejected and recorded by `unity_authored_reject` (rules 1-4), never restored or rewritten; rule 5 also rejects a Unity message whose body carries no code, which compiles but changes engine behaviour by being there |
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |

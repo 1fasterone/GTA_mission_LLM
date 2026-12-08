@@ -1,0 +1,204 @@
+SkyDive Rings Challenge
+Create a complete 3D arcade skydiving game called SkyDive Rings Challenge.
+Core Gameplay
+The player begins by jumping from a transport aircraft high above a scenic landscape.
+The goal is to descend through a sequence of floating aerial rings before reaching the ground.
+The game should feel fast, smooth, and satisfying, with clear progression and arcade-style scoring.
+Player Controls
+
+* WASD or left stick for body steering
+* Mouse or right stick for fine directional control
+* Space bar to deploy parachute
+* Shift for dive acceleration
+* Automatic freefall animations
+* Smooth camera that follows behind and slightly above the player
+
+Environment
+Generate a large open-world skydiving environment:
+
+* Mountains
+* Rivers
+* Forests
+* Fields
+* Small towns
+* Clouds at varying altitudes
+
+The player begins above the cloud layer.
+Lighting should be bright and realistic with good visual depth.
+Ring Course
+Create a procedural course containing:
+
+* 30 floating rings
+* Rings positioned in challenging flight paths
+* Some rings require sharp turns
+* Some require steep dives
+* Some are hidden partially by clouds
+
+Ring types:
+Standard Ring
+
+* 100 points
+
+Precision Ring
+
+* Smaller target
+* 300 points
+
+Boost Ring
+
+* Grants temporary speed boost
+* 200 points
+
+Combo Ring
+
+* Extends combo multiplier
+
+Visual effects:
+
+* Glowing outlines
+* Particle trails
+* Clear visibility at long distance
+
+Scoring System
+Award points for successful ring traversal.
+Base Scores
+
+* Standard = +100
+* Precision = +300
+* Boost = +200
+
+Combo System
+Consecutive rings without missing:
+
+* x1
+* x2
+* x3
+* x4
+* x5 max multiplier
+
+Display:
+
+* Current score
+* Combo multiplier
+* Rings completed
+* Time elapsed
+
+Provide satisfying score popups when passing through rings.
+Parachute System
+The player must deploy a parachute before reaching a critical altitude.
+Freefall Phase
+
+* High speed
+* Fast turning
+* Maximum ring collection potential
+
+Parachute Phase
+
+* Slower movement
+* Precise steering
+* Ability to target final rings
+* Safe landing required
+
+Animations:
+
+* Canopy deployment
+* Suspension lines
+* Character transition from freefall to glide
+
+Failure conditions:
+
+* Landing without deploying parachute
+* Excessive impact speed
+* Missing mandatory checkpoint rings
+
+Progression
+Three difficulty levels:
+Beginner
+
+* Large rings
+* Wide spacing
+* Generous time
+
+Intermediate
+
+* Smaller rings
+* More turns
+* Stronger wind
+
+Expert
+
+* Tight precision routes
+* Dense cloud cover
+* High-speed dive sections
+* Minimal guidance indicators
+
+Wind & Physics
+Implement believable aerial movement.
+Features:
+
+* Dynamic wind currents
+* Updraft areas
+* Crosswinds
+* Momentum conservation
+
+Wind should influence trajectory without feeling frustrating.
+UI
+Modern arcade HUD:
+Top Left:
+
+* Score
+* Combo Multiplier
+
+Top Right:
+
+* Rings Remaining
+* Altitude
+
+Bottom Center:
+
+* Speed
+* Parachute Status
+
+Centre Screen:
+
+* Direction indicator toward next ring
+
+Audio
+
+* Wind rushing effects
+* Ring collection chimes
+* Combo escalation sounds
+* Parachute deployment sound
+* Ambient music that intensifies during high-speed dives
+
+Visual Effects
+
+* Motion blur during dives
+* Cloud penetration effects
+* Contrails during high speed
+* Ring burst effects
+* Landing celebration effects
+
+Game Loop
+
+1. Jump from aircraft
+2. Freefall through ring course
+3. Build score and combos
+4. Deploy parachute strategically
+5. Collect final rings
+6. Land safely
+7. Display results screen with:
+   * Final score
+   * Best combo
+   * Rings completed
+   * Accuracy %
+   * Rank (C, B, A, S, S+)
+
+Success Criteria
+The finished experience should resemble a commercial arcade sports game similar in feel to:
+
+* Pilotwings
+* Steep aerial challenges
+* Skydiving mini-games found in modern open-world games
+
+No enemies, no weapons, no combat. The experience should focus entirely on skillful flight, scoring, precision navigation, and satisfying movement through a beautiful 3D environment.

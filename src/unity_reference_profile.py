@@ -21,7 +21,9 @@ the .NET Standard 2.1 surface from `Editor/Data/NetStandard/ref/2.1.0`.
 Packages (uGUI, TextMeshPro, Input System) compile per project and ship no
 assembly inside the Editor.  `package_assemblies` may name compiled package
 DLLs, or folders of them, from an already-imported project's
-`Library/ScriptAssemblies`.  Without them, a namespace such as `TMPro` stays
+`Library/ScriptAssemblies`; `harvest_package_assemblies` (CLI:
+`python main.py unity-reference-assemblies <compiled project>`) copies exactly
+the ones a default script can see into one folder.  Without them, a namespace such as `TMPro` stays
 unresolved; consumers report that as an unverified scope rather than as an
 authoring error (see `unity_authored_check`).
 
@@ -31,7 +33,10 @@ to an SDK-only compilation.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import re
+import shutil
 from typing import Any, Mapping
 
 from .ident import fhash
@@ -138,3 +143,117 @@ def unity_reference_profile(config: Mapping[str, Any] | None) -> ReferenceProfil
     return ReferenceProfile(editor=str(editor), editor_version=editor.name,
                             paths=paths,
                             package_assemblies=tuple(str(p) for p in packages))
+
+
+# ── harvesting package assemblies from a compiled project ───────────────────
+#
+# `package_assemblies` was empty on this machine, so every package namespace
+# (UnityEngine.UI, TMPro, Unity.Cinemachine, UnityEngine.InputSystem ...) stayed
+# unresolved, and rule 4 of `unity_authored_reject` had to let any CS0246 in a
+# file that imports one of them ship as "unverified". Live, skydive_rings_v2
+# 2026-12-08: `private RingCourseSystem _ringCourseSystem` (a type no script
+# declares) shipped that way because Waypoint.cs imports UnityEngine.UI, and
+# the Editor failed with CS0246.
+#
+# Which compiled assemblies a default script can see is not guessed from file
+# names: Unity writes it down. `Library/Bee/artifacts/*.dag/Assembly-CSharp.rsp`
+# is the compiler response file for the default assembly, one `-r:` line per
+# reference. A harvested assembly is one that file references, whose asmdef
+# lives in `Library/PackageCache` (a registry or git package, the same in every
+# project that installs it), and that is not Editor-only. Project-owned
+# assemblies (asmdefs under Assets/ or an embedded Packages/ folder) would
+# declare one project's types for every project, and precompiled plugin DLLs
+# are not compiled by Unity from source, so both stay out. Leaving an assembly
+# out only keeps its namespace unresolved: rule 4 then records its errors as
+# unverified, exactly as before. It never causes a false rejection.
+
+HARVEST_FORMAT = "unity-package-assemblies/v1"
+HARVEST_RECORD = "harvest.json"
+_RSP_GLOB = "Library/Bee/artifacts/*.dag/Assembly-CSharp.rsp"
+_RSP_REFERENCE_RE = re.compile(
+    r'^-r:"?(?:.*[\/])?Library[\/]Bee[\/]artifacts[\/][^\/]+\.dag[\/]'
+    r'(?P<name>[^\/"]+)\.ref\.dll"?\s*$')
+_EDITOR_VERSION_RE = re.compile(r"^m_EditorVersion:\s*(\S+)", re.MULTILINE)
+
+
+def _asmdef_names(root: Path) -> set[str]:
+    """Assembly names declared by every asmdef under `root` (unreadable ones skipped)."""
+    names: set[str] = set()
+    if not root.is_dir():
+        return names
+    for asmdef in root.rglob("*.asmdef"):
+        try:
+            name = json.loads(asmdef.read_text(encoding="utf-8-sig")).get("name")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return names
+
+
+def _rsp_references(rsp: Path) -> set[str]:
+    return {hit.group("name") for line in rsp.read_text(encoding="utf-8-sig").splitlines()
+            for hit in [_RSP_REFERENCE_RE.match(line.strip())] if hit}
+
+
+def harvest_package_assemblies(project: Path | str, out_dir: Path | str) -> dict[str, Any]:
+    """Copy the package assemblies `Assembly-CSharp` references into `out_dir`.
+
+    `project` is a Unity project the Editor has compiled (its Library/ holds the
+    response file and the built DLLs). `out_dir` is owned by the harvest: every
+    `*.dll` already in it is replaced, so it never mixes two harvests. Writes
+    `harvest.json` (the provenance: source project, Editor version, each
+    assembly's content hash, what was left out and why) and returns it.
+
+    Abstains loudly: no response file means the project was never compiled,
+    and a referenced package assembly missing from Library/ScriptAssemblies
+    means the compile did not finish; both raise ReferenceProfileUnavailable
+    with the remedy.
+    """
+    project = Path(project).expanduser().resolve()
+    out = Path(out_dir).expanduser()
+    rsps = sorted(project.glob(_RSP_GLOB))
+    if not rsps:
+        raise ReferenceProfileUnavailable(
+            f"{str(project)!r} has no {_RSP_GLOB}: the Unity Editor has not compiled it; "
+            "open it in the Editor once or run `unity_cli.py e2e-verify` on it first")
+    # A project that was also built for a player has one response file per
+    # build graph. Keep only what EVERY default-assembly compile references.
+    referenced = set.intersection(*(_rsp_references(rsp) for rsp in rsps))
+    packaged = _asmdef_names(project / "Library" / "PackageCache")
+    owned = _asmdef_names(project / "Assets") | _asmdef_names(project / "Packages")
+    editor_only = sorted(n for n in referenced if ".Editor" in n or n.startswith("UnityEditor"))
+    project_owned = sorted(n for n in referenced - set(editor_only) if n in owned)
+    unpackaged = sorted(n for n in referenced - set(editor_only) - set(project_owned)
+                        if n not in packaged)
+    chosen = sorted(referenced - set(editor_only) - set(project_owned) - set(unpackaged))
+    built = project / "Library" / "ScriptAssemblies"
+    missing = [n for n in chosen if not (built / f"{n}.dll").is_file()]
+    if missing:
+        raise ReferenceProfileUnavailable(
+            f"{len(missing)} referenced package assembly(ies) missing from {str(built)!r} "
+            f"({', '.join(missing[:6])}): the Editor compile did not finish; recompile the "
+            "project and harvest again")
+    version_file = project / "ProjectSettings" / "ProjectVersion.txt"
+    version_hit = (_EDITOR_VERSION_RE.search(version_file.read_text(encoding="utf-8"))
+                   if version_file.is_file() else None)
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in out.glob("*.dll"):
+        stale.unlink()
+    assemblies: dict[str, str] = {}
+    for name in chosen:
+        target = out / f"{name}.dll"
+        shutil.copyfile(built / f"{name}.dll", target)
+        assemblies[target.name] = fhash(target)
+    record = {
+        "format": HARVEST_FORMAT,
+        "source_project": str(project),
+        "editor_version": version_hit.group(1) if version_hit else None,
+        "response_files": [str(rsp.relative_to(project)).replace("\\", "/") for rsp in rsps],
+        "assemblies": assemblies,
+        "left_out": {"editor_only": editor_only, "project_owned": project_owned,
+                     "not_a_package_source_assembly": unpackaged},
+    }
+    (out / HARVEST_RECORD).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                                      encoding="utf-8")
+    return record

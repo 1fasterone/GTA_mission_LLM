@@ -13,7 +13,11 @@ This pass REJECTS those fragments and never rewrites one:
 1. An `extra_usings` entry Roslyn proves names no namespace the project has:
    a type (CS0138), or a name the Unity reference profile does not declare
    that is not a package namespace in `_KNOWN_NAMESPACES` (CS0246/CS0234).
-   A namespace outside that set which the profile resolves ships. The
+   A known package namespace the project's pinned major does not declare is
+   rejected without a toolchain (`retired_package_namespaces`: `Cinemachine`
+   when com.unity.cinemachine 3.x is installed, whose namespace is
+   `Unity.Cinemachine`); the proof is the pin in `schema.packages` or
+   `packages.json`. A namespace outside that set which the profile resolves ships. The
    namespace the code really needs is re-added from its content by
    `heal_missing_usings`, the non-destructive pass compose already runs.
    For custom scripts this is the only judge of their usings: Step 6's
@@ -34,6 +38,18 @@ This pass REJECTS those fragments and never rewrites one:
    CS0117, CS0019, CS0136, CS1612, a CS0246 no package could explain ...).
    Rules 1 to 3 hold the declaration errors the Editor reports first; rule 4
    holds the binding errors they used to mask.
+5. A MonoBehaviour message method (`code_fields.unity_message_method`) whose
+   body carries no code, only comments and whitespace. This is the one rule
+   that is not about compiling. Such a method compiles, and it adds no
+   behaviour, but the engine reacts to the message's mere presence: an empty
+   `OnAudioFilterRead` on an object with more than one AudioSource logs an
+   error on every play. Live, skydive_rings 2026-12-06: a "placeholder for
+   future spatial audio" comment failed all 18 PlayMode tests of a project
+   that compiled clean. `lint_code_fragment` already rejected that body as
+   prose inside `default_fix`, and the verbatim restore put it back. The
+   proof is structural (`_carries_no_code`), so it needs no toolchain.
+   Rejecting it can never change what the build does: the engine reaches it
+   only by name, and a fragment that calls it is cascaded like rule 3's.
 
 Judgement is Roslyn's. For rules 2 and 3 the pinned S1 extractor
 (`tools/csharp_component_api`) reports the host class's members from a probe
@@ -70,11 +86,14 @@ a plan, and an `AuthoredSourceChecker` without a record (the Step 3.5
 correction oracle), render the authored code verbatim, so the Pipeline LLM
 still sees the raw errors.
 
-Not covered, and named rather than guessed: an error that can be proven only
-with the package assemblies in the reference profile
-(`component_api.package_assemblies`), such as a `Cinemachine.VirtualCamera`
-the generated project's packages do not declare. `extensions_*` stays with its
-own safe block (`apply_extensions_safe_block`).
+Package namespaces (UnityEngine.UI, TMPro, Unity.Cinemachine ...) resolve only
+when `component_api.package_assemblies` supplies their compiled assemblies;
+`python main.py unity-reference-assemblies <compiled project>` harvests them
+(`unity_reference_profile.harvest_package_assemblies`). Without them, an error
+that only those assemblies could prove, such as a `Cinemachine.VirtualCamera`
+the generated project's packages do not declare, is not covered and is named
+rather than guessed. `extensions_*` stays with its own safe block
+(`apply_extensions_safe_block`).
 """
 from __future__ import annotations
 
@@ -91,7 +110,8 @@ from rich.markup import escape
 
 from .micro.code_fields import (_KNOWN_NAMESPACES, _TEMPLATE_USING_RE, _code_mask,
                                 _fragment_declares, _method_name,
-                                _signature_param_names, using_namespace)
+                                _signature_param_names, unity_message_method,
+                                using_namespace)
 from .unity_component_api import (ComponentApiError, canonical_json,
                                   extract_declarations, render_probe_subsystem)
 
@@ -240,10 +260,15 @@ class RejectionPlan:
 
     def warnings(self) -> list[str]:
         out = []
-        if self.rejections:
-            out.append(f"{len(self.rejections)} authored fragment(s) proven unable to "
-                       "compile were not rendered; originals are kept in "
+        empty = sum(r.reason == "empty_engine_message" for r in self.rejections)
+        if len(self.rejections) > empty:
+            out.append(f"{len(self.rejections) - empty} authored fragment(s) proven unable "
+                       "to compile were not rendered; originals are kept in "
                        "meta.component_api_final.authored_rejections")
+        if empty:
+            out.append(f"{empty} authored Unity message(s) with no code in the body were "
+                       "not rendered (rule 5: the engine reacts to their presence); "
+                       "originals are kept in meta.component_api_final.authored_rejections")
         out.extend(self.unverified)
         unattributed = self.binding.get("unattributed") or []
         if unattributed:
@@ -348,6 +373,74 @@ def _fragments(schema: Any, structural: Mapping[str, list]) -> list[_Fragment]:
 _USING_PROBE = "authored-reject/usings.cs"
 _TYPE_NOT_NAMESPACE = "CS0138"
 _ABSENT_NAMESPACE_CODES = frozenset({"CS0246", "CS0234"})
+
+# A package namespace only ONE major version of its package declares.
+# `_KNOWN_NAMESPACES` lists both spellings because it does not know which
+# major a project installs; the project does. Live, skydive_rings_v2
+# 2026-12-08: two micros authored `using Cinemachine;` (the 2.x namespace) in
+# a project that installs com.unity.cinemachine 3.1.7, whose types live in
+# `Unity.Cinemachine` — CS0246 twice in the Editor, which rule 1 never judged
+# because the name was "known".
+_PACKAGE_NAMESPACE_BY_MAJOR: dict[str, dict[int, str]] = {
+    "com.unity.cinemachine": {2: "Cinemachine", 3: "Unity.Cinemachine"},
+}
+
+
+def _installed_version(schema: Any, package_id: str, lookups_dir: str) -> str | None:
+    """The version of `package_id` the generated manifest pins, or None.
+
+    `schema.packages` first: Step 4 resolved it and the manifest writes exactly
+    that. Else the pin `packages.json` holds for `schema.unity_version`, which
+    is what a package injected outside `schema.packages` gets.
+    """
+    for package in getattr(schema, "packages", None) or []:
+        if getattr(package, "package_id", None) == package_id and getattr(package, "version", None):
+            return str(package.version)
+    unity_version = str(getattr(schema, "unity_version", "") or "")
+    if not unity_version:
+        return None
+    from .unity_resolver import _get_version, _load_package_db
+    return _get_version(package_id, unity_version, _load_package_db(lookups_dir))
+
+
+def retired_package_namespaces(schema: Any, lookups_dir: str = "lookups") -> dict[str, str]:
+    """{namespace: proof} for each known package namespace this project cannot have.
+
+    A namespace is retired only when the pinned version is known and its major
+    declares a DIFFERENT namespace: the proof is the pin, so it needs no
+    toolchain (rule 5 is structural the same way). An unknown pin, or a major
+    this table does not list, retires nothing.
+    """
+    retired: dict[str, str] = {}
+    if schema is None:
+        return retired
+    for package_id, by_major in _PACKAGE_NAMESPACE_BY_MAJOR.items():
+        version = _installed_version(schema, package_id, lookups_dir)
+        hit = re.match(r"\s*(\d+)\.", version or "")
+        if not hit or int(hit.group(1)) not in by_major:
+            continue
+        major = int(hit.group(1))
+        declared = by_major[major]
+        for other_major, namespace in sorted(by_major.items()):
+            if other_major != major and namespace != declared:
+                retired[namespace] = (
+                    f"names the {package_id} {other_major}.x namespace; this project "
+                    f"installs {package_id} {version}, which declares {declared} instead")
+    return retired
+
+
+def _reject_retired_usings(units: Sequence[_Unit], retired: Mapping[str, str]) -> None:
+    """Rule 1, structural half: a `using` of a namespace the pinned major lacks."""
+    if not retired:
+        return
+    for unit in units:
+        for fragment in unit.live(USING_CHANNEL):
+            name = using_namespace(fragment.value)
+            proof = retired.get(name or "")
+            if proof is not None:
+                unit.reject(fragment, "unknown_namespace",
+                            f"`using {name};` {proof}; heal_missing_usings re-adds the "
+                            "namespace the code needs from its content")
 
 
 def _reject_invalid_usings(units: Sequence[_Unit], component_api: Any,
@@ -625,6 +718,46 @@ def _reject_duplicates(unit: _Unit) -> None:
                         f"{earlier.channel}[{earlier.index}] (CS0102/CS0111)")
             continue
         kept.append((mine, fragment))
+
+
+# ── rule 5: engine messages that carry no code ───────────────────────────────
+
+def _carries_no_code(text: str) -> bool:
+    """True when `text` holds nothing but comments and whitespace.
+
+    `_code_mask` zeroes comments AND literals, so a masked run counts as a
+    comment only when it opens with `//` or `/*`; a literal is code.
+    """
+    mask = _code_mask(text)
+    i, n = 0, len(text)
+    while i < n:
+        if mask[i]:
+            if not text[i].isspace():
+                return False
+            i += 1
+            continue
+        if not text.startswith(("//", "/*"), i):
+            return False
+        while i < n and not mask[i]:
+            i += 1
+    return True
+
+
+def _reject_empty_messages(unit: _Unit) -> None:
+    """Rule 5: a MonoBehaviour message method whose body carries no code."""
+    for fragment in unit.live(METHOD_CHANNEL):
+        signature = str(getattr(fragment.value, "signature", "") or "")
+        name = _method_name(signature)
+        if not name or not unity_message_method(name):
+            continue
+        body = str(getattr(fragment.value, "body", "") or "")
+        if not _carries_no_code(body):
+            continue
+        unit.reject(fragment, "empty_engine_message",
+                    f"`{signature.strip()}` is a Unity message with no code in its "
+                    "body: it adds no behaviour, and the engine still reacts to its "
+                    "presence (an OnAudioFilterRead beside two AudioSources logs an "
+                    "error every play)")
 
 
 def _references(text: str, names: set[str], *, own: set[str]) -> set[str]:
@@ -1178,6 +1311,10 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
             units.append(unit)
     status, unverified = "applied", []
     binding_record: dict[str, Any] = {"status": "not_run"}
+    # Rule 5 first: it is structural, needs no toolchain, and the rule-3
+    # cascade below must see what it rejected.
+    for unit in units:
+        _reject_empty_messages(unit)
     code_units = [u for u in units if any(f.channel != USING_CHANNEL for f in u.fragments)]
     try:
         if code_units:
@@ -1218,7 +1355,12 @@ def screen_authored_fragments(composer: Any, subsystems: Sequence[Any], *,
                                    component_api=component_api,
                                    references=tuple(references),
                                    template_dir=template_dir, checker=checker)
+        for unit in script_units:
+            _reject_empty_messages(unit)
         units.extend(script_units)
+    lookups_dir = str(((getattr(composer, "_cfg", None) or {}).get("unity_pipeline")
+                       or {}).get("lookups_dir") or "lookups")
+    _reject_retired_usings(units, retired_package_namespaces(schema, lookups_dir))
     unverified.extend(_reject_invalid_usings(units, component_api, references))
     if binding_check and binding_record.get("status") != "unavailable":
         reason = ("the parse and member-collision checks did not run" if status != "applied"
