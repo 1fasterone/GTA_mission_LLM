@@ -602,3 +602,20 @@ class TestTopOfTheExtentOutranksAnotherLevel:
         h, why, _d = volume_height(s)
         assert h == 900.0           # "the ceiling of the flyable airspace is 900m"
         assert "brief disagrees" in why, why
+
+    def test_a_conflicting_top_is_reported_even_when_the_largest_agrees(
+            self, caplog):
+        """PR #330 review: the largest brief top matching the schema figure
+        used to return early, so a second, conflicting top went unreported.
+        H is the schema figure either way; the conflict must still be loud."""
+        s = self._schema(with_facts=False)
+        s.description += " The altitude alarm sounds at 4000 m."
+        attach_spatial_facts(s, [
+            SpatialFact(4000.0, "exit altitude of 4000 m for experts", "e1"),
+            SpatialFact(2500.0, "exit altitude of 2500 m for novices", "e2")])
+        with caplog.at_level("WARNING"):
+            h, why, defaulted = corridor_height(s)
+        assert (h, defaulted) == (4000.0, False)
+        assert "abstained, those disagree" in why, why
+        assert any("Abstaining" in r.getMessage() and "2500 m" in r.getMessage()
+                   for r in caplog.records), caplog.text

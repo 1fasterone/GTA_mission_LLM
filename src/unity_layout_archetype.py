@@ -680,7 +680,9 @@ def _top_fact_override(schema, schema_m: float, candidates: Sequence,
     Two contradictions abstain, loudly, and keep the schema figure: the brief
     names the top more than once with different values (which one is H is
     not this pass's guess to make), or its top sits BELOW the schema's figure
-    (a top under a level inside it means one of them is misread).
+    (a top under a level inside it means one of them is misread). The first
+    is checked BEFORE agreement: a largest top that happens to match the
+    schema figure does not make a conflicting second top go unreported.
     """
     if not top or _baked_altitudes(schema):
         return None, ""
@@ -692,8 +694,6 @@ def _top_fact_override(schema, schema_m: float, candidates: Sequence,
     if not tops:
         return None, ""
     best = tops[0]                     # match_facts orders largest first
-    if not _disagrees(schema_m, best.value_m):
-        return None, ""
     name = schema.project_name
     seen: list[str] = []
     for metres, span, level, word in readings:
@@ -713,6 +713,8 @@ def _top_fact_override(schema, schema_m: float, candidates: Sequence,
             top_label)
         return None, (f"; brief names the {top_label} as {values} — "
                       "abstained, those disagree")
+    if not _disagrees(schema_m, best.value_m):
+        return None, ""                # one design: the schema figure stands
     if best.value_m < schema_m:
         _log.warning(
             "[layout.facts] %r: the brief names the %s at %g m, below the "

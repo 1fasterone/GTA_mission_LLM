@@ -194,7 +194,9 @@ Two contradictions **abstain loudly** — a `[layout.facts]` warning naming the
 figures and a remedy, and an *"abstained"* note in the printed reason — and
 keep the schema figure: the brief names the top with values that disagree with
 each other, or its top sits **below** the schema's figure (a top under a level
-inside it means one figure is misread).
+inside it means one figure is misread). The first is checked before agreement:
+a largest top that matches the schema figure does not silence a second,
+conflicting one.
 
 ## VerticalCorridor
 
