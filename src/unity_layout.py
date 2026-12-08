@@ -183,6 +183,12 @@ _EXIT_DROP_BELOW_DECK = 3.0
 # opens along it. A convention, not evidence: no schema carries a heading.
 _JUMP_RUN_HEADING = 0.0
 # ── Drop course ──────────────────────────────────────────────────────────────
+# Free fall between the spawn and the first gate. The course top is
+# min(_CORRIDOR_BAND_TOP * H, spawn - this): in a short corridor the
+# just-exited spawn (H - _EXIT_DROP_BELOW_DECK) is level with 0.85 * H at the
+# minimum height (20 m), so the first gate would sit level with the player and
+# `_verify_drop_course` would reject a valid scene (review of #331).
+_COURSE_START_DROP = 3.0
 # Metres a diver can move sideways per metre of fall. Like the climbing reach
 # (`_DEFAULT_REACH_DISTANCE`) this is an INVARIANT the course must satisfy —
 # every gate reachable from the one before it — overridable per project via
@@ -1135,39 +1141,47 @@ def _regions_for(packable: list[EntitySpec],
     ]
 
 
-def _attach_regions(schema: UnitySchema, regions: list[WorldRegion]) -> None:
+def _attach_regions(schema: UnitySchema, regions: list[WorldRegion]) -> list[str]:
     """Install this pass's regions, REPLACING the ones an earlier layout pass
-    wrote rather than appending beside them.
+    wrote rather than appending beside them. Returns a message per region this
+    pass yielded to one it did not write (empty when there is none).
 
     The generator re-runs the layout once models are resolved, so appending
     stacked a stale copy of every region per pass — 11 -> 33 in one live
     skydive run, 55 after a replay — and the terrain bake writes one tile per
-    region, the stale ones included. A region is this layout's own when its
-    name is in the `meta[_LAYOUT_REGIONS_KEY]` record of what the last pass
-    wrote, or is a region this pass is about to write again (the record did
-    not exist before this fix, so older schemas are cleaned by name). Regions
-    other passes wrote (the racetrack's) are kept, ahead of the layout's, in
-    the order they were in.
+    region, the stale ones included.
 
-    One legacy shape is also the layout's own: a region named after a schema
-    entity and covering exactly that entity (`_regions_for`'s one-per-group
-    convention). Without it, a schema saved before the record existed would
-    keep its stale per-group regions forever once a primitive stops writing
-    one region per group.
+    A region is this layout's own ONLY when its name is in the
+    `meta[_LAYOUT_REGIONS_KEY]` record of what the last pass wrote: provenance
+    is known, never inferred from a name or a shape (review of #331 — inferring
+    it replaced an authored region named after an entity, bounds and biome
+    lost). Every other region, authored or another pass's (the racetrack's),
+    is kept, ahead of the layout's, in its order. Where a kept region already
+    holds a name this pass would write, the kept one wins and the layout's is
+    neither written nor recorded: the author's hand outranks the generated
+    choice, and no name appears twice.
+
+    A schema saved before the record existed carries no provenance, so all of
+    its regions are kept; from its first pass on the record exists and every
+    later pass replaces.
     """
     meta = schema.meta if isinstance(schema.meta, dict) else None
     owned = {str(n) for n in ((meta or {}).get(_LAYOUT_REGIONS_KEY) or [])}
-    owned |= {r.name for r in regions}
-    entity_names = {e.name for e in schema.entities}
+    current = list(schema.world_spec.regions) if schema.world_spec is not None else []
+    kept = [r for r in current if r.name not in owned]
+    taken = {r.name for r in kept}
+    mine = [r for r in regions if r.name not in taken]
+    yielded = sorted({r.name for r in regions if r.name in taken})
     if meta is not None:
-        meta[_LAYOUT_REGIONS_KEY] = [r.name for r in regions]
+        meta[_LAYOUT_REGIONS_KEY] = [r.name for r in mine]
     if schema.world_spec is None:
-        schema.world_spec = WorldSpec(regions=regions)
+        schema.world_spec = WorldSpec(regions=mine)
     else:
-        kept = [r for r in schema.world_spec.regions
-                if r.name not in owned
-                and not (r.name in entity_names and list(r.entities) == [r.name])]
-        schema.world_spec.regions = kept + regions
+        schema.world_spec.regions = kept + mine
+    if not yielded:
+        return []
+    return [f"Kept {len(yielded)} region(s) the layout did not write "
+            f"({', '.join(yielded)}) instead of generating one of the same name"]
 
 
 def _lift(pts: list[list[float]], y: float) -> list[list[float]]:
@@ -1510,7 +1524,8 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
              and not (is_water and is_water_dweller(e))]
     order = _course_order(gates)
     glide, why_glide = _glide_ratio(schema)
-    slots = _drop_course(len(order), band_hi, band_lo, glide,
+    course_top = min(band_hi, spawn_y - _COURSE_START_DROP)
+    slots = _drop_course(len(order), course_top, band_lo, glide,
                          origin=(spawn_x, spawn_z), heading_deg=heading)
     if order:
         per_group: dict[str, list[tuple[float, float, float, float]]] = {}
@@ -1715,11 +1730,13 @@ def _layout_vertical_corridor(schema: UnitySchema, arch: LayoutArchetype,
     ground = _corridor_ground_region(
         schema, [e for e in list(packable) + list(preplaced)
                  if e.instance_positions], footprints)
-    _attach_regions(schema, [ground])
-    msgs.append(
-        f"One ground region '{ground.name}' under the whole drop "
-        f"({ground.bounds[2] - ground.bounds[0]:.0f} x "
-        f"{ground.bounds[3] - ground.bounds[1]:.0f} m)")
+    yielded = _attach_regions(schema, [ground])
+    msgs.extend(yielded)
+    if not yielded:
+        msgs.append(
+            f"One ground region '{ground.name}' under the whole drop "
+            f"({ground.bounds[2] - ground.bounds[0]:.0f} x "
+            f"{ground.bounds[3] - ground.bounds[1]:.0f} m)")
     return msgs
 
 
@@ -2037,7 +2054,7 @@ def _layout_vertical_surface(schema: UnitySchema, arch: LayoutArchetype,
         msgs.append(f"Packed {len(ground)} non-wall group(s) on the ground "
                     f"plane around the base ({', '.join(packed_names)})")
 
-    _attach_regions(schema, _regions_for(packable, preplaced))
+    msgs.extend(_attach_regions(schema, _regions_for(packable, preplaced)))
     return msgs
 
 
@@ -2207,7 +2224,7 @@ def _layout_bounded_volume(schema: UnitySchema, arch: LayoutArchetype,
             f"Water surface plane at y={ceiling_y:g}; everything not marked "
             "surface/boat/buoy is below it")
 
-    _attach_regions(schema, _regions_for(packable, preplaced))
+    msgs.extend(_attach_regions(schema, _regions_for(packable, preplaced)))
     return msgs
 
 
@@ -2448,7 +2465,7 @@ def _layout_ui_board(schema: UnitySchema, arch: LayoutArchetype,
             f"sized to cover: "
             + ", ".join(e.name for e in by_layer["backdrop"]))
 
-    _attach_regions(schema, _regions_for(packable, preplaced))
+    msgs.extend(_attach_regions(schema, _regions_for(packable, preplaced)))
     return msgs
 
 
@@ -2911,10 +2928,11 @@ def _layout_topdown_board(
         e.instance_yaws = []
         _set_elevation(e, 0.0)
 
-    _attach_regions(schema, _regions_for(packable, preplaced))
+    region_msgs = _attach_regions(schema, _regions_for(packable, preplaced))
     if not anchored_names:
-        return ["TopDown board layout had no semantic anchors; existing deterministic packer retained"]
-    messages = ["TopDown board anchors: " + ", ".join(anchored_names)]
+        return ["TopDown board layout had no semantic anchors; existing deterministic "
+                "packer retained", *region_msgs]
+    messages = ["TopDown board anchors: " + ", ".join(anchored_names), *region_msgs]
     if visual_anchors:
         messages.append(
             "TopDown normalized image landmark rectangles projected into board layout"

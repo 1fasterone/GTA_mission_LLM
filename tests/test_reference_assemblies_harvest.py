@@ -131,11 +131,27 @@ def test_an_unfinished_compile_abstains_instead_of_harvesting_part_of_it(tmp_pat
 
 
 def test_the_cli_writes_the_harvest_and_names_the_config_line(tmp_path, capsys):
+    """An explicit --out needs no config.yaml: CI has none (it is gitignored),
+    and the first CI run of #331 failed reading it."""
     from cli.unity_project import unity_reference_assemblies
     project = _compiled_project(tmp_path)
     out = tmp_path / "refs"
-    unity_reference_assemblies(str(project), out=str(out), config="config.yaml")
+    unity_reference_assemblies(str(project), out=str(out),
+                               config=str(tmp_path / "no_such_config.yaml"))
     assert (out / "UnityEngine.UI.dll").is_file()
     printed = capsys.readouterr().out
     assert "4 package assembly(ies)" in printed
     assert "component_api.package_assemblies" in printed
+
+
+def test_the_cli_default_destination_comes_from_the_config(tmp_path):
+    from cli.unity_project import unity_reference_assemblies
+    project = _compiled_project(tmp_path)
+    root = tmp_path / "unity_out"
+    config = tmp_path / "config.yaml"
+    config.write_text(f"unity_pipeline:\n  unity_output_dir: {root.as_posix()}\n",
+                      encoding="utf-8")
+    unity_reference_assemblies(str(project), out=None, config=str(config))
+    harvested = root / "_reference_assemblies" / "6000.1.4f1"
+    assert (harvested / "UnityEngine.UI.dll").is_file()
+    assert (harvested / HARVEST_RECORD).is_file()

@@ -92,17 +92,32 @@ class TestLayoutRegions:
         compute_layout(s)
         assert [r.model_dump() for r in s.world_spec.regions] == first
 
-    def test_stale_per_group_regions_from_an_old_schema_are_dropped(self):
-        """A schema saved before the region record existed carries one stale
-        per-group region per earlier pass (55 in the skydive replay)."""
+    def test_an_authored_region_named_after_an_entity_is_kept_verbatim(self):
+        """Review of #331: provenance is the record, never a name or a shape.
+        A region the author wrote for an entity keeps its bounds and biome."""
         s = _dropzone()
-        stale = [WorldRegion(name=e.name, entities=[e.name], bounds=[0, 0, 1, 1])
-                 for e in s.entities]
-        s.world_spec = WorldSpec(regions=stale + stale)
+        authored = WorldRegion(name="Player", biome="desert", entities=["Player"],
+                               bounds=[-3.0, -3.0, 3.0, 3.0])
+        s.world_spec = WorldSpec(regions=[authored])
         compute_layout(s)
-        names = [r.name for r in s.world_spec.regions]
-        assert len(names) == len(set(names)), names
-        assert all(r.bounds != [0, 0, 1, 1] for r in s.world_spec.regions)
+        compute_layout(s)
+        mine = [r for r in s.world_spec.regions if r.name == "Player"]
+        assert [r.model_dump() for r in mine] == [authored.model_dump()]
+        assert "Player" not in s.meta["layout_regions"]
+
+    def test_regions_without_a_record_are_kept_and_never_duplicated_after(self):
+        """A schema saved before the record existed has no provenance, so its
+        regions are kept; from that pass on the record replaces only the
+        layout's own."""
+        s = _dropzone()
+        legacy = [WorldRegion(name=e.name, entities=[e.name], bounds=[0, 0, 1, 1])
+                  for e in s.entities]
+        s.world_spec = WorldSpec(regions=list(legacy))
+        compute_layout(s)
+        first = [r.model_dump() for r in s.world_spec.regions]
+        assert first[:len(legacy)] == [r.model_dump() for r in legacy]
+        compute_layout(s)
+        assert [r.model_dump() for r in s.world_spec.regions] == first
 
     def test_a_region_another_pass_wrote_is_kept(self):
         s = _dropzone()
@@ -586,3 +601,63 @@ class TestSemanticIdentity:
         before = semantic_schema_hash(s)
         s.meta["glide_ratio"] = 0.8
         assert semantic_schema_hash(s) != before
+
+
+# ── Review of #331 ───────────────────────────────────────────────────────────
+
+def _short_dropzone() -> UnitySchema:
+    """The DropZone game at the minimum corridor height (20 m). Engineer edit
+    of the fixture's altitude figures, so the exit platform is still found."""
+    raw = (_FIXTURES / "dropzone_skydive.schema.json").read_text(encoding="utf-8")
+    raw = raw.replace("1500m", "20m").replace("600m", "12m").replace("300m", "6m")
+    return UnitySchema.model_validate(json.loads(raw))
+
+
+class TestShortCorridor:
+    def test_the_minimum_height_corridor_lays_a_flyable_course(self):
+        """At H = 20 the just-exited spawn (H - 3) was level with the course
+        top (0.85 H), and `_verify_drop_course` rejected the valid scene."""
+        s = _short_dropzone()
+        assert corridor_height(s)[0] == 20.0
+        compute_layout(s)
+        spawn_y = _entity(s, "Player").instance_positions[0][1]
+        gates = sorted((p[1] for p in _entity(s, "AltitudeGates").instance_positions),
+                       reverse=True)
+        assert gates[0] < spawn_y
+        from src.unity_layout import _COURSE_START_DROP
+        assert gates[0] <= spawn_y - _COURSE_START_DROP + 1e-6
+
+    def test_a_tall_corridor_keeps_its_course_band(self):
+        s = _dropzone()
+        compute_layout(s)
+        top = max(p[1] for p in _entity(s, "AltitudeGates").instance_positions)
+        assert abs(top - 0.85 * corridor_height(s)[0]) < 1e-3
+
+
+class TestAuthoredRegionsPerGroup:
+    """BoundedVolume writes one region per group, named after it, through
+    `_attach_regions`. An authored region of the same name wins: the layout
+    yields, records only what it wrote, and says so."""
+
+    def test_the_authored_region_wins_a_name_collision(self):
+        s = _load("skyline_glider.schema.json")
+        authored = WorldRegion(name="CloudBanks", biome="storm", entities=["CloudBanks"],
+                               bounds=[1.0, 2.0, 3.0, 4.0])
+        s.world_spec = WorldSpec(regions=[authored])
+        msgs = compute_layout(s)
+        assert s.meta.get("layout_archetype") == "BoundedVolume"
+        compute_layout(s)
+        regions = s.world_spec.regions
+        assert [r.name for r in regions].count("CloudBanks") == 1
+        assert regions[0].model_dump() == authored.model_dump()
+        assert {"Player", "RingGates", "FloatingIslands"} <= {r.name for r in regions}
+        assert "CloudBanks" not in s.meta["layout_regions"]
+        assert any("Kept 1 region(s) the layout did not write (CloudBanks)" in m
+                   for m in msgs)
+
+    def test_without_a_collision_two_passes_are_identical(self):
+        s = _load("skyline_glider.schema.json")
+        compute_layout(s)
+        first = [r.model_dump() for r in s.world_spec.regions]
+        compute_layout(s)
+        assert [r.model_dump() for r in s.world_spec.regions] == first

@@ -593,8 +593,10 @@ def unity_reference_assemblies(
     recording them as unverified.
     """
     from src.unity_reference_profile import ReferenceProfileUnavailable, harvest_package_assemblies
-    cfg = _cfg(config)
     if out is None:
+        # The config is read only for the default destination: an explicit
+        # --out needs no config.yaml (it is machine-local and gitignored).
+        cfg = _cfg(config)
         version_file = Path(project) / "ProjectSettings" / "ProjectVersion.txt"
         version = "unknown"
         if version_file.is_file():
