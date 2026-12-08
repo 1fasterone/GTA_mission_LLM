@@ -121,7 +121,8 @@ same tiered rule (`_schema_height` in `src/unity_layout_archetype.py`):
 
 | tier | source | note |
 | --- | --- | --- |
-| 1 | the **schema's own** figure — baked entity altitude, else an altitude/deck reading parsed from its prose | authored intent; unchanged behaviour |
+| 1 | the **schema's own** figure — baked entity altitude, else an altitude/deck reading parsed from its prose | authored intent |
+| 1b | a **brief fact naming the top** of the extent, when no schema prose figure names the top | outranks a tier-1 *prose* figure that names another level or none; logged `[layout.facts]` (see below) |
 | 2 | a **spatial fact from the brief** whose referent names this dimension | largest match wins; logged `[layout.facts]` |
 | 3 | the primitive's **named default** | logged as a warning, unchanged |
 
@@ -153,13 +154,56 @@ radius without them being interchangeable:
 
 When tiers 1 and 2 **both** have an answer and they differ by more than 25 %,
 tier 1 still wins and the gap is logged — that is a schema-fill fidelity
-signal, not an error.
+signal, not an error. Tier 1b is the one exception.
+
+### Which level a figure names (tier 1b)
+
+H runs from the terminal plane to the **top** of the extent: the corridor's
+exit, the wall's summit, the volume's ceiling. A brief that states H usually
+states levels **inside** the extent too, and schema-fill can keep the wrong
+one. The SkyDive Rings brief said *"the player jumps from at 4000 m"* and *"the
+pull altitude is 1000 m"*; Step 3 kept only *"deployment logic at 1000m
+altitude"*, tier 1 read that as H, and the corridor was 1000 m tall with the
+player told to pull at the door.
+
+So every figure, on both sides, is **attributed** by the words of its own
+clause (`_figure_level`): the nearest attribution word **before** the figure
+decides (the noun that owns a number leads it — *"exit at 4000 m"*, *"the pull
+altitude is 1000 m"*), else the first one after it (*"a 4000 m exit"*). A
+comma, a sentence end or another figure ends the clause, so *"exit at 4000 m,
+pull alarm at 1000 m"* gives each figure its own word; a colon does not
+(*"jump altitude: 4000 m"*). Generic dimension words (altitude, height, deck,
+drop) are in neither list — they say which dimension, not which level.
+
+| dimension | top — names H | interior — names another level |
+| --- | --- | --- |
+| `corridor_height` | exit, jump, leap, bail, top, and every exit-platform word (aircraft, plane, door, ramp, …) | pull, deploy, deployment, canopy, opening, alarm, alert, warning, hard deck, reserve, break-off, minimum |
+| `surface_height` | summit, peak, top, crest, apex | ledge, camp, halfway, midpoint, crux, belay, anchor |
+| `volume_height` | ceiling, depth | cruise, patrol, hover, floor |
+
+Tier 1b fires only when **all** of these hold, and otherwise the tiers above
+behave exactly as before:
+
+- the schema's figure is prose, not baked geometry;
+- **no** schema prose figure names the top — one that does (*"exit at
+  4000 m"*) is the authored H and wins, with the usual disagreement log;
+- a brief fact that already matches this dimension's referents also names the
+  top, and differs from the schema figure by more than 25 %.
+
+Two contradictions **abstain loudly** — a `[layout.facts]` warning naming the
+figures and a remedy, and an *"abstained"* note in the printed reason — and
+keep the schema figure: the brief names the top with values that disagree with
+each other, or its top sits **below** the schema's figure (a top under a level
+inside it means one figure is misread). The first is checked before agreement:
+a largest top that matches the schema figure does not silence a second,
+conflicting one.
 
 ## VerticalCorridor
 
-- Corridor height **H** comes from baked entity altitude, else the highest
-  altitude/deck figure in the schema's prose, else a matching brief spatial
-  fact, else the named default (`_CORRIDOR_HEIGHT_DEFAULT`, 4000 m) **with a
+- Corridor height **H** follows the height evidence rule above. Its top is
+  the **exit** — the exit act or the platform jumped from — so a schema figure
+  naming the pull altitude never outranks a briefed exit altitude. With no
+  figure anywhere, the named default (`_CORRIDOR_HEIGHT_DEFAULT`, 4000 m) **with a
   warning**.
 - The **exit platform** — the thing the player jumps from — takes **y = H**,
   and the player spawn is attached beside it, clear of its footprint. Without

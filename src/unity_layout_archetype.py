@@ -346,6 +346,72 @@ _VOLUME_HEIGHT_REFERENTS: tuple[str, ...] = (
 # class of loss this sidecar exists to make visible.
 _FACT_DISAGREEMENT_FRACTION = 0.25
 
+# ── Height attribution: which LEVEL of the extent a figure names ─────────────
+# H is the distance from the terminal plane to the TOP of the extent: the
+# corridor's exit, the wall's summit, the volume's ceiling. A paragraph that
+# states H routinely states levels INSIDE the extent as well (the pull
+# altitude, a ledge, a cruise height), and when schema-fill keeps only one of
+# them, "the highest altitude figure in the schema text" is an interior level
+# read as H. Live: the SkyDive brief said "the player jumps from at 4000 m"
+# and "the pull altitude is 1000 m"; Step 3 kept only "deployment logic at
+# 1000m altitude", and the corridor was built 1000 m tall with the player
+# told to pull at the door.
+#
+# A figure is attributed by the nearest of these words in its own clause —
+# BEFORE the figure first, because the noun that owns a number leads it
+# ("exit at 4000 m", "the pull altitude is 1000 m"), else the first one after
+# it ("a 4000 m exit"). A comma, a sentence end or another figure ends the
+# clause, so "exit at 4000 m, pull alarm at 1000 m" gives each figure its own
+# word. Generic dimension nouns (altitude, height, deck, drop) are in neither
+# list: they say WHICH dimension a figure measures, not which level of it.
+# The two lists of one dimension must stay disjoint.
+#
+# The corridor's TOP also includes every exit-platform word
+# (`_EXIT_PLATFORM_WORDS`, joined in `corridor_height`): "the aircraft at
+# 4000 m" names the exit as surely as "exit at 4000 m" does.
+_CORRIDOR_TOP_WORDS: tuple[str, ...] = (
+    "exit", "exits", "exiting", "exited", "jump", "jumps", "jumping",
+    "jumped", "leap", "leaps", "bail", "bails", "top",
+)
+# Thresholds the player passes on the way down. Deliberately NOT "parachute"
+# or "chute": "a parachute jump from 4000 m" names the exit, and gear words sit
+# next to both levels.
+_CORRIDOR_INTERIOR_WORDS: tuple[str, ...] = (
+    "pull", "pulls", "pulled", "pulling", "deploy", "deploys", "deployed",
+    "deploying", "deployment", "canopy", "canopies", "opening", "alarm",
+    "alarms", "alert", "warning", "hard deck", "hard-deck", "harddeck",
+    "reserve", "break-off", "breakoff", "minimum",
+)
+_SURFACE_TOP_WORDS: tuple[str, ...] = (
+    "summit", "summits", "peak", "peaks", "top", "crest", "apex",
+)
+# Not "base": "rises 900 m above its base" measures the whole face.
+_SURFACE_INTERIOR_WORDS: tuple[str, ...] = (
+    "ledge", "ledges", "camp", "camps", "halfway", "midpoint", "crux",
+    "belay", "anchor", "anchors",
+)
+# Depth is a volume's whole extent ("a dive to 80 m of depth"), so it names
+# the top as a ceiling does.
+_VOLUME_TOP_WORDS: tuple[str, ...] = (
+    "ceiling", "ceilings", "depth", "depths",
+)
+_VOLUME_INTERIOR_WORDS: tuple[str, ...] = (
+    "cruise", "cruises", "cruising", "patrol", "patrols", "hover", "hovers",
+    "hovering", "floor", "floors",
+)
+# What ends a figure's clause for attribution: a comma or sentence end (a
+# period or comma BETWEEN digits is part of a number, not a break), a line
+# break (the schema corpus joins fields with newlines), or a digit — another
+# figure owns the words on its far side. A colon is deliberately not a break:
+# "jump altitude: 4000 m" is one clause.
+_ATTRIBUTION_STOP_RE = re.compile(r"(?:(?<!\d)[.!?;,](?!\d))|[\n\r]|\d")
+# Where a brief fact's own figure sits in its referent window. The same
+# number-and-unit shape src/unity_spatial_facts.py extracts, thousands
+# separators included, so "exit at 4,000 ft" is located whole.
+_FACT_FIGURE_RE = re.compile(
+    r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,6}(?:\.\d+)?)\s*("
+    + UNIT_ALTERNATION + r")(?![/\w])")
+
 
 class LayoutStrictError(ValueError):
     """No Stage-1 primitive covers this schema's (motion_axis, medium).
@@ -452,7 +518,14 @@ def _text_altitudes(text: str) -> list[tuple[float, str]]:
     separates "pull-altitude alarm at 1500m" from "12 m wide" and from the
     camera rig's "3m above and behind".
     """
-    out: list[tuple[float, str]] = []
+    return [(metres, m.group(0).strip())
+            for metres, m in _altitude_matches(text)]
+
+
+def _altitude_matches(text: str) -> list[tuple[float, re.Match[str]]]:
+    """`_text_altitudes` with each reading's match kept, so a caller can read
+    the words around the figure (`_figure_level`). One gate for both."""
+    out: list[tuple[float, re.Match[str]]] = []
     for m in _ALT_UNIT_RE.finditer(text):
         lo = max(0, m.start() - _ALT_CONTEXT_WINDOW)
         window = text[lo:m.end() + _ALT_CONTEXT_WINDOW]
@@ -460,7 +533,7 @@ def _text_altitudes(text: str) -> list[tuple[float, str]]:
             continue
         metres = float(m.group(1)) * UNIT_TO_M[m.group(2)]
         if _CORRIDOR_HEIGHT_MIN <= metres <= _CORRIDOR_HEIGHT_MAX:
-            out.append((metres, m.group(0).strip()))
+            out.append((metres, m))
     return out
 
 
@@ -489,7 +562,7 @@ def _schema_dimension(schema) -> Optional[tuple[float, str]]:
     banded by an earlier run of this pass — then altitude/deck figures parsed
     out of the schema's own prose. Never guesses from locomotion or genre.
     """
-    baked = [y for _n, y in entity_altitudes(schema) if y >= _ALTITUDE_EVIDENCE_M]
+    baked = _baked_altitudes(schema)
     if baked:
         h = min(_CORRIDOR_HEIGHT_MAX, max(baked))
         return round(h, 3), f"top of baked entity altitude data ({h:g} m)"
@@ -501,6 +574,11 @@ def _schema_dimension(schema) -> Optional[tuple[float, str]]:
     return None
 
 
+def _baked_altitudes(schema) -> list[float]:
+    """Baked entity tops high enough to be altitude bands, not terrain relief."""
+    return [y for _n, y in entity_altitudes(schema) if y >= _ALTITUDE_EVIDENCE_M]
+
+
 def _disagrees(a: float, b: float) -> bool:
     """True when two readings of the same dimension are far enough apart to be
     different DESIGNS rather than different roundings."""
@@ -508,13 +586,170 @@ def _disagrees(a: float, b: float) -> bool:
     return scale > 0.0 and abs(a - b) / scale > _FACT_DISAGREEMENT_FRACTION
 
 
+def _word_spans(segment: str, levels: Sequence[tuple[str, Sequence[str]]]
+                ) -> list[tuple[int, int, str, str]]:
+    """(start, end, level, word) for every attributing word in `segment`,
+    word-bounded for the same reason `_hits` is."""
+    out: list[tuple[int, int, str, str]] = []
+    for level, words in levels:
+        for w in words:
+            pattern = r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])"
+            out.extend((m.start(), m.end(), level, w)
+                       for m in re.finditer(pattern, segment))
+    return out
+
+
+def _figure_level(text: str, start: int, end: int, top: Sequence[str],
+                  interior: Sequence[str]) -> tuple[str, str]:
+    """("top" | "interior" | "", word): which level of the extent the figure
+    at `text[start:end]` names, read from its own clause (see "Height
+    attribution" above). `text` must be lowercased.
+
+    The nearest attributing word BEFORE the figure decides; only a clause with
+    none before the figure looks after it. ("", "") is an UNATTRIBUTED figure:
+    its clause names neither the top nor a level inside the extent.
+    """
+    before = text[:start]
+    cut = max((m.end() for m in _ATTRIBUTION_STOP_RE.finditer(before)),
+              default=0)
+    after = text[end:]
+    stop = _ATTRIBUTION_STOP_RE.search(after)
+    levels = (("top", top), ("interior", interior))
+    prior = _word_spans(before[cut:], levels)
+    if prior:
+        # Nearest = latest end; a longer phrase wins a tie ("jump run").
+        _s, _e, level, word = max(prior, key=lambda s: (s[1], -s[0], s[3]))
+        return level, word
+    later = _word_spans(after[:stop.start()] if stop else after, levels)
+    if later:
+        _s, _e, level, word = min(later, key=lambda s: (s[0], -s[1], s[3]))
+        return level, word
+    return "", ""
+
+
+def _fact_level(referent_text: str, value_m: float, top: Sequence[str],
+                interior: Sequence[str]) -> tuple[str, str]:
+    """`_figure_level` for a brief fact: its own figure, located in its own
+    referent window by value. ("", "") when the window no longer holds it —
+    a hand-made or malformed sidecar entry attributes nothing."""
+    lowered = referent_text.lower()
+    for m in _FACT_FIGURE_RE.finditer(lowered):
+        value = float(m.group(1).replace(",", "")) * UNIT_TO_M[m.group(2)]
+        if round(value, 3) == round(value_m, 3):
+            return _figure_level(lowered, m.start(), m.end(), top, interior)
+    return "", ""
+
+
+def _schema_levels(schema, top: Sequence[str], interior: Sequence[str]
+                   ) -> list[tuple[float, str, str, str]]:
+    """(metres, span, level, word) for every altitude figure in the schema's
+    prose — the same readings `_schema_dimension` takes its maximum of."""
+    text = _schema_text(schema)
+    out: list[tuple[float, str, str, str]] = []
+    for metres, m in _altitude_matches(text):
+        level, word = _figure_level(text, m.start(), m.end(), top, interior)
+        out.append((round(metres, 3), m.group(0).strip(), level, word))
+    return out
+
+
+def _level_phrase(level: str, word: str, top_label: str) -> str:
+    if level == "top":
+        return f"names the {top_label} ({word!r})"
+    if level == "interior":
+        return f"names {word!r}, a level inside the extent"
+    return "names no level"
+
+
+def _top_fact_override(schema, schema_m: float, candidates: Sequence,
+                       top: Sequence[str], interior: Sequence[str],
+                       top_label: str
+                       ) -> tuple[Optional[tuple[float, str, bool]], str]:
+    """The brief's figure for the TOP of the extent, when it must outrank the
+    schema's prose figure: ((height_m, why, False), "") when it does, (None,
+    note) when it does not — `note` is "" or an abstention the caller appends
+    to its `why`.
+
+    It does only when ALL of these hold:
+      * the schema's figure is prose, not baked geometry — geometry is real;
+      * no schema prose figure names the top — one that does is the authored
+        H ("exit at 4000 m") and wins exactly as before;
+      * a brief fact that already names this dimension (`match_facts`) also
+        names its top, and differs from the schema figure by more than the
+        disagreement tolerance — within it, they are one design.
+
+    Two contradictions abstain, loudly, and keep the schema figure: the brief
+    names the top more than once with different values (which one is H is
+    not this pass's guess to make), or its top sits BELOW the schema's figure
+    (a top under a level inside it means one of them is misread). The first
+    is checked BEFORE agreement: a largest top that happens to match the
+    schema figure does not make a conflicting second top go unreported.
+    """
+    if not top or _baked_altitudes(schema):
+        return None, ""
+    readings = _schema_levels(schema, top, interior)
+    if not readings or any(level == "top" for _m, _s, level, _w in readings):
+        return None, ""
+    tops = [f for f in candidates
+            if _fact_level(f.referent_text, f.value_m, top, interior)[0] == "top"]
+    if not tops:
+        return None, ""
+    best = tops[0]                     # match_facts orders largest first
+    name = schema.project_name
+    seen: list[str] = []
+    for metres, span, level, word in readings:
+        shown = f"{metres:g} m {span!r} {_level_phrase(level, word, top_label)}"
+        if shown not in seen:
+            seen.append(shown)
+    schema_said = "; ".join(seen)
+    spread = [f for f in tops if _disagrees(best.value_m, f.value_m)]
+    if spread:
+        values = ", ".join(f"{f.value_m:g} m" for f in [best, *spread])
+        _log.warning(
+            "[layout.facts] %r: no schema figure names the %s (%s), and the "
+            "brief names it with different values (%s). Abstaining: H stays "
+            "the schema's %g m. Remedy: make the brief's %s figures agree, or "
+            "state the %s in the schema.",
+            name, top_label, schema_said, values, schema_m, top_label,
+            top_label)
+        return None, (f"; brief names the {top_label} as {values} — "
+                      "abstained, those disagree")
+    if not _disagrees(schema_m, best.value_m):
+        return None, ""                # one design: the schema figure stands
+    if best.value_m < schema_m:
+        _log.warning(
+            "[layout.facts] %r: the brief names the %s at %g m, below the "
+            "schema's own %g m (%s). A top cannot sit under a level inside "
+            "it, so one figure is misread. Abstaining: H stays the schema's "
+            "%g m. Remedy: state the %s in the schema.",
+            name, top_label, best.value_m, schema_m, schema_said, schema_m,
+            top_label)
+        return None, (f"; brief names the {top_label} at {best.value_m:g} m, "
+                      "below the schema figure — abstained")
+    _log.warning(
+        "[layout.facts] %r: no schema figure names the %s — %s — but the "
+        "brief does: %s. Sizing H from the brief: a figure that names a "
+        "different level, or none, never outranks a stated %s.",
+        name, top_label, schema_said, best.describe(), top_label)
+    for other in tops[1:]:
+        _log.info("[layout.facts] %r: also names the %s — %s",
+                  name, top_label, other.describe())
+    why = (f"spatial fact from the brief names the {top_label} — "
+           f"{best.describe()}; outranks the schema's {schema_m:g} m, which "
+           f"names no {top_label}")
+    return (best.value_m, why, False), ""
+
+
 def _schema_height(schema, default: float, default_name: str,
-                   referents: Sequence[str]) -> tuple[float, str, bool]:
+                   referents: Sequence[str], *,
+                   top_words: Sequence[str] = (),
+                   interior_words: Sequence[str] = (),
+                   top_label: str = "top") -> tuple[float, str, bool]:
     """(height_m, why, used_default) for any primitive that needs a vertical
     extent. One consumption rule, shared by every dimension:
 
       1. the schema's own figure — baked altitude or a parsed prose reading —
-         wins whenever there is one;
+         wins whenever there is one, EXCEPT that a prose figure naming no top
+         never outranks a brief fact that names the top (1b below);
       2. else a spatial fact the BRIEF stated whose referent names this
          dimension (see `_SURFACE_HEIGHT_REFERENTS` and friends), largest
          first, because the schema-fill LLM routinely compresses the brief's
@@ -530,6 +765,15 @@ def _schema_height(schema, default: float, default_name: str,
     When tiers 1 and 2 BOTH have an answer and they disagree materially, tier 1
     still wins — an explicit schema figure is authored intent — but the gap is
     logged. That is a schema-fill fidelity signal, not an error.
+
+    1b (`_top_fact_override`) is the one exception, and it exists because of a
+    second live failure: the SkyDive brief named the exit at 4000 m and the
+    pull at 1000 m, schema-fill kept only the pull, and "the schema's own
+    figure" sized the corridor at the pull altitude. `top_words` and
+    `interior_words` are the dimension's attribution words (see "Height
+    attribution"); a schema prose figure is authored intent for H only when it
+    names the top or when the brief names no top to set against it. With no
+    `top_words` the rule is off and the tiers behave exactly as before.
 
     The `[layout.facts]` tag lives in the LOG, never in the returned `why`.
     `why` ends up inside a Rich `console.print` in the pipeline, and Rich reads
@@ -550,6 +794,10 @@ def _schema_height(schema, default: float, default_name: str,
 
     if schema_reading is not None:
         metres, why = schema_reading
+        override, abstained = _top_fact_override(
+            schema, metres, candidates, top_words, interior_words, top_label)
+        if override is not None:
+            return override
         if candidates and _disagrees(metres, candidates[0].value_m):
             top = candidates[0]
             _log.warning(
@@ -559,7 +807,7 @@ def _schema_height(schema, default: float, default_name: str,
                 schema.project_name, metres, top.describe())
             why += (f"; brief disagrees — {top.value_m:g} m from "
                     f"{top.referent_text!r}")
-        return metres, why, False
+        return metres, why + abstained, False
 
     if candidates:
         top = candidates[0]
@@ -585,17 +833,23 @@ def _schema_height(schema, default: float, default_name: str,
 
 def corridor_height(schema) -> tuple[float, str, bool]:
     """Vertical extent of a VerticalCorridor — the drop from exit to terminal
-    plane."""
+    plane. Its top is the exit: the exit act or the platform jumped from."""
     return _schema_height(schema, _CORRIDOR_HEIGHT_DEFAULT,
                           "_CORRIDOR_HEIGHT_DEFAULT",
-                          _CORRIDOR_HEIGHT_REFERENTS)
+                          _CORRIDOR_HEIGHT_REFERENTS,
+                          top_words=_CORRIDOR_TOP_WORDS + _EXIT_PLATFORM_WORDS,
+                          interior_words=_CORRIDOR_INTERIOR_WORDS,
+                          top_label="exit altitude")
 
 
 def surface_height(schema) -> tuple[float, str, bool]:
     """Vertical extent of a VerticalSurface — base to summit of the wall."""
     return _schema_height(schema, _SURFACE_HEIGHT_DEFAULT,
                           "_SURFACE_HEIGHT_DEFAULT",
-                          _SURFACE_HEIGHT_REFERENTS)
+                          _SURFACE_HEIGHT_REFERENTS,
+                          top_words=_SURFACE_TOP_WORDS,
+                          interior_words=_SURFACE_INTERIOR_WORDS,
+                          top_label="summit")
 
 
 def volume_height(schema) -> tuple[float, str, bool]:
@@ -604,7 +858,10 @@ def volume_height(schema) -> tuple[float, str, bool]:
     jump run."""
     return _schema_height(schema, _VOLUME_HEIGHT_DEFAULT,
                           "_VOLUME_HEIGHT_DEFAULT",
-                          _VOLUME_HEIGHT_REFERENTS)
+                          _VOLUME_HEIGHT_REFERENTS,
+                          top_words=_VOLUME_TOP_WORDS,
+                          interior_words=_VOLUME_INTERIOR_WORDS,
+                          top_label="ceiling")
 
 
 # ── Evidence scope ───────────────────────────────────────────────────────────

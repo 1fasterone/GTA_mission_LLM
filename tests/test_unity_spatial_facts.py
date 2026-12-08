@@ -300,9 +300,12 @@ class TestTierPrecedence:
                [e.model_dump() for e in bare.entities]
 
     def test_the_schema_figure_wins_over_a_disagreeing_brief_fact(self, caplog):
+        # The brief fact names the dimension (altitude, drop) but not the
+        # corridor's TOP. One that names the exit outranks this fixture's
+        # pull-alarm figure instead — see TestTopOfTheExtentOutranksAnotherLevel.
         s = self._skydive()
         attach_spatial_facts(s, [
-            SpatialFact(4000.0, "exit altitude of 4000 m over", "brief line")])
+            SpatialFact(4000.0, "a drop altitude of 4000 m over", "brief line")])
         with caplog.at_level("WARNING"):
             h, why, defaulted = corridor_height(s)
         assert (h, defaulted) == (1500.0, False)      # tier 1 still wins
@@ -390,3 +393,229 @@ class TestDefaultTierIsUnchanged:
         compute_layout(empty)
         assert [e.model_dump() for e in empty.entities] == \
                [e.model_dump() for e in bare.entities]
+
+
+# ── 5. The top of the extent outranks a figure naming another level ─────────
+
+# Verbatim excerpts of the SkyDive Rings brief (batch skydive_rings_v2, run 01,
+# 2026-12-07) — every passage that carries a figure, hard wraps kept, so the
+# extraction runs on the text the live run read.
+_SKYDIVE_RINGS_BRIEF = """\
+CORE PREMISE
+The player is an arcade skydiver. Each run begins with a jump from a transport
+aircraft at 4000 m, above the cloud layer. The player freefalls down a course of
+30 floating ring gates hung through the whole drop, scoring for every ring flown
+through, then deploys the parachute and steers onto a landing target on the
+valley floor. Freefall is fast with quick turns; under the parachute the diver
+is slow and steers precisely, which is the time to line up the last rings and
+the landing. The landscape below is one large valley: mountains, a river,
+forests, fields and a small town. The pull altitude is 1000 m. Landing without a
+parachute, landing too fast, or missing a mandatory checkpoint ring fails the
+jump. There is nothing to fight: the whole game is flight, scoring and precise
+navigation.
+
+ENTITIES
+- TransportAircraft: twin-prop transport plane the player jumps from at 4000 m
+  (kind: vehicle)
+- CloudBank: soft white cloud banks layered between 2500 m and 3200 m, some
+  partly hiding rings (kind: prop), count 8
+
+MISSIONS
+2. Touchdown — deploy the parachute above 1000 m and land safely.
+   - Land on the landing target (reach: LandingTarget)
+
+NARRATIVE
+3. Pull Time — the altitude alarm sounds at 1000 m; deploy the parachute and
+   steer for the final rings. (on_timer)
+
+SCRIPTS
+- ParachuteSystem (custom) altimeter and canopy: exit at 4000 m, pull alarm at
+  1000 m, deploy on Space; touching down without a canopy or faster than 6 m/s
+  fails the jump
+"""
+
+
+class TestTopOfTheExtentOutranksAnotherLevel:
+    """The SkyDive Rings regression. The brief named the exit at 4000 m and the
+    pull at 1000 m; Step 3 kept only the pull, and "the highest altitude figure
+    in the schema text" built a 1000 m corridor — the player had to pull at
+    the door. A schema figure naming no top, or another level, must not
+    outrank a brief fact that names the top; one that names the top still
+    wins. Abstentions are loud and keep the schema figure.
+
+    Engineer test data: the DropZone fixture (for its corridor cast) with its
+    prose replaced by the four sentences the live run's schema-fill wrote —
+    copied verbatim from that run's schema.json, the only figures it carried.
+    """
+
+    @staticmethod
+    def _schema(with_facts: bool = True) -> UnitySchema:
+        s = _load("dropzone_skydive.schema.json")
+        s.description = ("An arcade skydiving game where you jump from a "
+                         "transport aircraft, thread through ring gates in "
+                         "freefall and under a parachute, then land safely on "
+                         "a target.")
+        for script in s.scripts:
+            if script.name == "ParachuteSystem":
+                script.description = ("Enforces deployment logic at 1000m "
+                                      "altitude and validates safe impact "
+                                      "speed.")
+            elif script.name == "AltimeterManager":
+                script.description = "Real-time altitude readout."
+        s.story_beats[1].label = "Pull Time"
+        s.story_beats[1].description = (
+            "The altitude alarm sounds at 1000 m; deploy the parachute and "
+            "steer for the final rings.")
+        s.missions[0].description = ("Deploy the parachute above 1000 m and "
+                                     "land safely on the target.")
+        if with_facts:
+            attach_spatial_facts(s, extract_spatial_facts(_SKYDIVE_RINGS_BRIEF))
+        return s
+
+    def test_without_the_sidecar_the_pull_altitude_still_sizes_the_drop(self):
+        """Scope: the brief is the only source of an exit figure. With no
+        sidecar there is nothing to set against the schema's figure."""
+        h, why, defaulted = corridor_height(self._schema(with_facts=False))
+        assert (h, defaulted) == (1000.0, False)
+        assert "highest altitude figure in the schema text" in why, why
+
+    def test_the_briefed_exit_sizes_the_drop_not_the_pull_altitude(self, caplog):
+        """The live failure, in one assertion."""
+        with caplog.at_level("WARNING"):
+            h, why, defaulted = corridor_height(self._schema())
+        assert (h, defaulted) == (4000.0, False)
+        assert "names the exit altitude" in why, why
+        assert "jumps from at 4000 m" in why, why
+        assert "[layout.facts]" not in why        # Rich would eat it
+        blob = "\n".join(r.getMessage() for r in caplog.records)
+        assert "[layout.facts]" in blob and "'deployment'" in blob, blob
+
+    def test_the_exit_platform_takes_the_briefed_exit_altitude(self):
+        s = self._schema()
+        msgs = compute_layout(s)
+        assert any("H=4000 m" in m for m in msgs), msgs
+        cessna = next(e for e in s.entities if e.name == "CessnaCaravan")
+        assert max(p[1] for p in cessna.instance_positions) == 4000.0
+        player = next(e for e in s.entities if e.name == "Player")
+        assert player.instance_positions[0][1] > 3000.0, \
+            player.instance_positions
+
+    def test_the_re_layout_resolves_the_same_height(self):
+        """The generator re-runs compute_layout on the baked schema; baked
+        geometry then answers first, and it must be the same H."""
+        s = self._schema()
+        compute_layout(s)
+        assert corridor_height(s)[0] == 4000.0
+        first = [e.model_dump() for e in s.entities]
+        compute_layout(s)
+        assert [e.model_dump() for e in s.entities] == first
+
+    def test_an_authored_exit_altitude_in_the_schema_still_wins(self, caplog):
+        s = self._schema()
+        s.description += " Players exit the jump plane at 2500 m altitude."
+        with caplog.at_level("WARNING"):
+            h, why, defaulted = corridor_height(s)
+        assert (h, defaulted) == (2500.0, False)
+        assert "brief disagrees — 4000 m" in why, why
+        assert "names the exit altitude" not in why, why
+
+    def test_baked_altitude_still_wins(self):
+        s = self._schema()
+        cessna = next(e for e in s.entities if e.name == "CessnaCaravan")
+        cessna.instance_positions = [[0.0, 3000.0, 0.0]]
+        h, why, _d = corridor_height(s)
+        assert h == 3000.0
+        assert "baked" in why, why
+
+    def test_brief_exits_that_disagree_abstain_loudly(self, caplog):
+        s = self._schema(with_facts=False)
+        attach_spatial_facts(s, [
+            SpatialFact(4000.0, "exit altitude of 4000 m for experts", "e1"),
+            SpatialFact(2500.0, "exit altitude of 2500 m for novices", "e2")])
+        with caplog.at_level("WARNING"):
+            h, why, defaulted = corridor_height(s)
+        assert (h, defaulted) == (1000.0, False)
+        assert "abstained" in why, why
+        assert any("Abstaining" in r.getMessage() and "2500 m" in r.getMessage()
+                   for r in caplog.records), caplog.text
+
+    def test_a_briefed_exit_below_the_schema_figure_abstains(self, caplog):
+        s = self._schema(with_facts=False)
+        attach_spatial_facts(s, [
+            SpatialFact(600.0, "exit altitude of 600 m over the lake", "e1")])
+        with caplog.at_level("WARNING"):
+            h, why, _d = corridor_height(s)
+        assert h == 1000.0
+        assert "below the schema figure — abstained" in why, why
+        assert any("Abstaining" in r.getMessage() for r in caplog.records)
+
+    def test_an_exit_within_the_tolerance_keeps_the_schema_figure(self):
+        s = self._schema(with_facts=False)
+        attach_spatial_facts(s, [
+            SpatialFact(1100.0, "exit altitude of 1100 m", "e1")])
+        h, why, _d = corridor_height(s)
+        assert h == 1000.0
+        assert "names the exit altitude" not in why, why
+
+    @pytest.mark.parametrize("referent,fact_m,want_h", [
+        ("exit altitude of 4000 m", 4000.0, 4000.0),
+        ("jump altitude: 4000 m", 4000.0, 4000.0),        # a colon is no break
+        ("a 4000 m jump from the plane", 4000.0, 4000.0),  # the word after
+        ("the aircraft drops jumpers at 4000 m altitude", 4000.0, 4000.0),
+        ("the exit at 13,000 ft altitude", 3962.4, 3962.4),
+        ("pull altitude of 4000 m", 4000.0, 1000.0),       # another level
+        ("cloud deck at 4000 m altitude", 4000.0, 1000.0),  # names no level
+        ("exit, then deploy at 4000 m altitude", 4000.0, 1000.0),  # comma
+    ])
+    def test_attribution_reads_the_figures_own_clause(self, referent, fact_m,
+                                                      want_h):
+        s = self._schema(with_facts=False)       # schema: pull at 1000 m
+        attach_spatial_facts(s, [SpatialFact(fact_m, referent, "e")])
+        h, _why, _d = corridor_height(s)
+        assert h == pytest.approx(want_h)
+
+    def test_the_rule_is_one_rule_for_the_wall(self):
+        """Same rule, VerticalSurface: a ledge in the schema does not size the
+        wall when the brief names the summit."""
+        s = _load("living_wall_llm.schema.json")
+        s.description += " A rest ledge sits at 300 m height on the face."
+        assert surface_height(s)[0] == 300.0
+        attach_spatial_facts(
+            s, extract_spatial_facts(_brief("the_wall_that_wakes.txt")))
+        h, why, _d = surface_height(s)
+        assert h == 900.0
+        assert "names the summit" in why, why
+
+    def test_a_schema_summit_still_wins_over_the_brief(self):
+        s = _load("living_wall_llm.schema.json")
+        s.description += " The summit sits at 600 m elevation."
+        attach_spatial_facts(
+            s, extract_spatial_facts(_brief("the_wall_that_wakes.txt")))
+        h, why, _d = surface_height(s)
+        assert h == 600.0
+        assert "brief disagrees — 900 m" in why, why
+
+    def test_a_schema_ceiling_still_wins_over_the_brief(self):
+        s = _load("skyline_glider.schema.json")
+        attach_spatial_facts(s, [SpatialFact(
+            1500.0, "a ceiling of 1500 m over the islands", "e")])
+        h, why, _d = volume_height(s)
+        assert h == 900.0           # "the ceiling of the flyable airspace is 900m"
+        assert "brief disagrees" in why, why
+
+    def test_a_conflicting_top_is_reported_even_when_the_largest_agrees(
+            self, caplog):
+        """PR #330 review: the largest brief top matching the schema figure
+        used to return early, so a second, conflicting top went unreported.
+        H is the schema figure either way; the conflict must still be loud."""
+        s = self._schema(with_facts=False)
+        s.description += " The altitude alarm sounds at 4000 m."
+        attach_spatial_facts(s, [
+            SpatialFact(4000.0, "exit altitude of 4000 m for experts", "e1"),
+            SpatialFact(2500.0, "exit altitude of 2500 m for novices", "e2")])
+        with caplog.at_level("WARNING"):
+            h, why, defaulted = corridor_height(s)
+        assert (h, defaulted) == (4000.0, False)
+        assert "abstained, those disagree" in why, why
+        assert any("Abstaining" in r.getMessage() and "2500 m" in r.getMessage()
+                   for r in caplog.records), caplog.text
