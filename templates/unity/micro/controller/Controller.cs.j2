@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}{% if "secondary_attack" in s.abilities %}, ISecondaryAttackProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}{% if "secondary_attack" in s.abilities %}, ISecondaryAttackProvider{% endif %}{% if "block" in s.abilities %}, IBlockProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -441,7 +441,15 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private float _secondaryCooldown => Mathf.Max(0f, _lastSecondaryTime + secondaryCooldown - Time.time);
 {% endif %}
 {% if "block" in s.abilities %}
-    private bool  _isBlocking;
+    // The guard (IBlockProvider). Only RaiseGuard(), which only TryBlock()
+    // calls, writes it: a timed raise holds it until _blockUntil, and every
+    // raise holds it through the next frame, so a held block key, which
+    // raises it every frame, keeps it up until a frame after release.
+    private float _blockUntil     = float.NegativeInfinity;
+    private int   _lastBlockFrame = -2;
+    // Whether the guard is up now. Read only, so the gate stays the one place
+    // that raises it; authored code reads it as it read the field it replaced.
+    private bool  _isBlocking => {% if "dash" in s.abilities or "dodge" in s.abilities %}!_isDodging && {% endif %}(Time.time < _blockUntil || Time.frameCount - _lastBlockFrame <= 1);
 {% endif %}
 {% if "dash" in s.abilities or "dodge" in s.abilities %}
     private bool  _isInvincible;
@@ -1205,7 +1213,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         if (kickDown) TrySecondaryAttack();
 {% endif %}
 {% if "block" in s.abilities %}
-        _isBlocking = blockHeld && !_isDodging;
+        // Block input asks the same gate the Block atom does (IBlockProvider):
+        // each held frame raises the guard through the next one.
+        if (blockHeld) TryBlock(0f);
 {% endif %}
 {% if "dodge" in s.abilities %}
         if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
@@ -2315,6 +2325,37 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private bool SecondaryStrike()
     {
         return StrikeAhead(secondaryDamage, secondaryRange, secondaryRange * 0.6f);
+    }
+{% endif %}
+{% if "block" in s.abilities %}
+
+    /// <summary>The one guard gate (IBlockProvider). The held block input and
+    /// the Block atom both call it. It refuses seconds that are negative,
+    /// infinite or not a number, then a raise mid-dodge; otherwise it holds
+    /// the guard up for `seconds` and through the next frame. It is the only
+    /// caller of RaiseGuard().</summary>
+    public BlockResult TryBlock(float seconds)
+    {
+        if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) return BlockResult.InvalidDuration;
+{% if "dash" in s.abilities or "dodge" in s.abilities %}
+        if (_isDodging) return BlockResult.Dodging;
+{% endif %}
+        RaiseGuard(seconds);
+        return BlockResult.Raised;
+    }
+
+    /// <summary>The fraction of an incoming hit the guard absorbs now:
+    /// blockReduction while it is up, 0 while it is down. The Health on this
+    /// object reads it through ReadGuard before it applies a hit.</summary>
+    public float GuardFraction => _isBlocking ? Mathf.Clamp01(blockReduction) : 0f;
+
+    /// <summary>Hold the guard up for `seconds` from now, never shortening a
+    /// raise already running, and through the next frame. Only TryBlock()
+    /// calls it.</summary>
+    private void RaiseGuard(float seconds)
+    {
+        _blockUntil     = Mathf.Max(_blockUntil, Time.time + seconds);
+        _lastBlockFrame = Time.frameCount;
     }
 {% endif %}
 {% if "dodge" in s.abilities %}

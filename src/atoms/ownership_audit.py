@@ -243,6 +243,10 @@ _GRENADE_TEMPLATE = _contract_template(provider_contracts.GRENADE)
 _MELEE_TEMPLATE = _contract_template(provider_contracts.MELEE)
 _PRIMARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.PRIMARY_ATTACK)
 _SECONDARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.SECONDARY_ATTACK)
+_BLOCK_TEMPLATE = _contract_template(provider_contracts.BLOCK)
+# The guard is the first gate whose state must reach another micro: Health
+# reads it before applying a hit, and GameContext wires that read per actor.
+_HEALTH_TEMPLATE = "templates/unity/micro/health/Health.cs.j2"
 # The strike every melee-style gate shares (StrikeAhead in Controller.cs.j2):
 # the nearest damage receiver in front, so a collider with none never absorbs
 # the strike, and one wholly behind the attacker is out of it.
@@ -363,6 +367,29 @@ _GATE_PROOFS: dict[str, _GateProof] = {
         routine_declaration="bool SecondaryStrike()",
         input_name="kick",
     ),
+    # R4 (S6), seventh behavior: the sixth contract. The gate owns the guard,
+    # and the guard reaches damage: a seam that stops at the controller would
+    # prove a flag nothing reads, which is what the guard was before R4.
+    "Block": _GateProof(
+        tokens=(
+            (_BLOCK_TEMPLATE, "BlockResult TryBlock(float seconds);"),
+            (_BLOCK_TEMPLATE, "float GuardFraction { get; }"),
+            (_BLOCK_TEMPLATE, "public static BlockResult BlockPlayer(float seconds)"),
+            (_CONTROLLER_TEMPLATE, "if (blockHeld) TryBlock(0f);"),
+            (_CONTROLLER_TEMPLATE, "if (_isDodging) return BlockResult.Dodging;"),
+            (_CONTROLLER_TEMPLATE,
+             "public float GuardFraction => _isBlocking ? Mathf.Clamp01(blockReduction) : 0f;"),
+            (_HEALTH_TEMPLATE, "amount *= 1f - Mathf.Clamp01(ReadGuard?.Invoke() ?? 0f);"),
+            ("src/unity_compose.py",
+             "__guarded.GetComponent<{block_provider.CONTRACT}>()"),
+            ("src/unity_compose.py",
+             "if (__guard != null) __guarded.{block_provider.GUARD_READER} = "),
+        ),
+        gate_signature="public BlockResult TryBlock(float seconds)",
+        routine_call="RaiseGuard(",
+        routine_declaration="void RaiseGuard(",
+        input_name="block",
+    ),
 }
 
 
@@ -405,8 +432,9 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
 
     R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload,
     CycleWeapon -> TryCycleWeapon, ThrowGrenade -> TryThrowGrenade,
-    MeleeAttack -> TryMeleeAttack, PrimaryAttack -> TryPrimaryAttack and
-    SecondaryAttack -> TrySecondaryAttack the same way. Returns
+    MeleeAttack -> TryMeleeAttack, PrimaryAttack -> TryPrimaryAttack,
+    SecondaryAttack -> TrySecondaryAttack and Block -> TryBlock the same way.
+    Returns
     ``(lifecycle_seam, missing_seam, provenance)``. Each
     proof is read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
@@ -446,8 +474,11 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
                     f"{len(routine_calls)} call sites; only {gate}() may")
     if gaps:
         return None, "; ".join(gaps), provenance
+    # A call that takes arguments (Block's seconds) is matched by its prefix;
+    # the seam names it with its arguments elided.
+    shown = call if call.endswith(")") else f"{call}...)"
     return (
-        f"atom route coroutine -> {call} -> "
+        f"atom route coroutine -> {shown} -> "
         f"{contract.host} {contract.contract}.{gate}, "
         f"the gate Update {proof.input_name} input also calls",
         None,
@@ -751,8 +782,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             template_owner_preserved="ControllerPipeline",
         ),
         # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon, ThrowGrenade,
-        # MeleeAttack, PrimaryAttack and SecondaryAttack: each atom and its
-        # player input share one provider gate.
+        # MeleeAttack, PrimaryAttack, SecondaryAttack and Block: each atom and
+        # its player input share one provider gate.
         *[_provider_connection(atom, contract, baseline,
                                provider_owners[contract.contract])
           for contract in provider_contracts.CONTRACTS
@@ -766,7 +797,7 @@ def _provider_connection(atom: str, contract: provider_contracts.ProviderContrac
     """The route of one provider-lowered atom, in its contract's mode
     (``shared_firing_provider``, ``shared_grenade_provider``,
     ``shared_melee_provider``, ``shared_primary_attack_provider``,
-    ``shared_secondary_attack_provider``)."""
+    ``shared_secondary_attack_provider``, ``shared_block_provider``)."""
     from ..atom_bindings import runtime_provider
     from ..micro.controller import provides_contract
 

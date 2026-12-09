@@ -12,9 +12,11 @@ setup beyond what a generated scene provides by default.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ... import (
+    block_provider,
     firing_provider,
     grenade_provider,
     melee_provider,
@@ -571,6 +573,45 @@ def _secondary_attack(args: dict) -> str:
         "&& _secondary != SecondaryAttackResult.Missed)\n"
         "    Debug.LogWarning(\"[atom.SecondaryAttack] the secondary attack provider refused "
         "the attack: \" + _secondary);"
+    )
+
+
+def _block_seconds(value: Any) -> str:
+    """The C# literal for Block's `duration`, never one that cannot compile.
+
+    `_f` would render a non-finite value as `nanf` or `inff`, and an
+    unparseable one as a default. Here a non-finite value stays what it is
+    (`float.NaN`, the infinities) and an unparseable one becomes `float.NaN`,
+    so the gate refuses it by name (InvalidDuration, a logged warning) instead
+    of the step being silently re-timed.
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return "float.NaN"
+    if math.isnan(seconds):
+        return "float.NaN"
+    if math.isinf(seconds):
+        return "float.PositiveInfinity" if seconds > 0 else "float.NegativeInfinity"
+    return f"{seconds}f"
+
+
+def _block(args: dict) -> str:
+    # R4 (S6): Block owns no guard state. It asks the Player's one block
+    # provider (IBlockProvider.TryBlock, src/block_provider.py), the same gate
+    # the controller's held R key calls, so the guard has one owner. The step
+    # lasts as long as the guard it raised; a refusal raised nothing, so it
+    # waits for nothing and is reported by its BlockResult, never swallowed.
+    seconds = _block_seconds(args.get("duration", 1.0))
+    return (
+        f"var _block = {block_provider.BLOCK_CALL}{seconds});\n"
+        "if (_block == BlockResult.Raised)\n"
+        f"    yield return new WaitForSeconds({seconds});\n"
+        "else if (_block == BlockResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.Block] no IBlockProvider on the Player: "
+        "compose a controller with the block ability\");\n"
+        "else\n"
+        "    Debug.LogWarning(\"[atom.Block] the block provider refused the guard: \" + _block);"
     )
 
 
@@ -1331,6 +1372,7 @@ _SNIPPETS: dict[str, Any] = {
     "MeleeAttack":        _melee_attack,
     "PrimaryAttack":      _primary_attack,
     "SecondaryAttack":    _secondary_attack,
+    "Block":              _block,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

@@ -61,11 +61,11 @@ They are never presented as real Pipeline LLM output or actual scene bindings.
 
 | Backend | Executable lowerers | Descriptive gaps | Unsupported definitions | Dispatch-only helpers |
 | --- | ---: | ---: | ---: | ---: |
-| Unity | 78 | 18 | 0 | 0 |
+| Unity | 79 | 17 | 0 | 0 |
 | GTA5 | 26 | 0 | 70 | 0 |
 
-The Unity gaps are AimDownSights, Ascend, Block, Boost, Brake, Dash, Descend,
-Dodge, Grab, Interact, Nitro, OpenInventory, OpenMap, Pause, Pitch, RollPlane,
+The Unity gaps are AimDownSights, Ascend, Boost, Brake, Dash, Descend, Dodge,
+Grab, Interact, Nitro, OpenInventory, OpenMap, Pause, Pitch, RollPlane,
 Throttle and UseItem, all baselined for S6. `fire` remains an alias of
 canonical `Shoot`, which R3 lowered (see
 "Shared firing provider" below). R4 lowered `Reload`, the first S6 behavior
@@ -74,8 +74,10 @@ weapon-cycle gate" below), `ThrowGrenade`, the third and the first on its
 own contract (see "Shared grenade gate" below), `MeleeAttack`, the fourth,
 on a third contract (see "Shared melee gate" below), `PrimaryAttack`, the
 fifth, on a fourth contract and the melee swing's strike (see "Shared
-primary-attack gate" below), and `SecondaryAttack`, the sixth, on a fifth
-contract and the same strike (see "Shared secondary-attack gate" below).
+primary-attack gate" below), `SecondaryAttack`, the sixth, on a fifth
+contract and the same strike (see "Shared secondary-attack gate" below), and
+`Block`, the seventh, on a sixth contract whose guard reaches the Player's
+Health (see "Shared block gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -744,6 +746,89 @@ and never on a refusal, and neither the kicker nor the enemy behind is ever
 struck. The no-provider case covers no Player, a punch-only Player and a
 melee-only Player.
 
+## Shared block gate (R4, S6)
+
+`Block` is the seventh S6 behavior, on a sixth contract, `IBlockProvider`. It
+and the controller's held block input (R) reach one gate, and the guard that
+gate raises reaches damage. Before R4 the input set a private `_isBlocking`
+flag that nothing read: `blockReduction` had no reader and Health had no
+guard, so a block absorbed nothing. The flag's line also read dodge's
+`_isDodging`, so a controller with block and neither dodge nor dash did not
+compile (CS0103 in 12 of 12 variants on main; `docs/REPO_DRIFT_REMEDIATION.md`,
+"R4 progress: Block").
+
+```mermaid
+flowchart LR
+  input[Controller.Update held R input] -->|TryBlock 0| gate
+  atom[Block atom in any route host] --> resolve["BlockProviders.BlockPlayer(duration)"]
+  resolve --> gate[IBlockProvider.TryBlock on the Player]
+  gate -->|InvalidDuration or Dodging| refuse[BlockResult, nothing raised]
+  gate --> raise[RaiseGuard: _blockUntil, _lastBlockFrame]
+  raise --> fraction[GuardFraction = blockReduction while up]
+  context[GameContext bridge, per object] --> read[Health.ReadGuard]
+  fraction --> read
+  read --> damage[TakeDamage scales each hit by 1 - guard]
+  resolve -->|Raised| wait[the atom's step waits duration]
+```
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Contract | `BlockProvider.cs.j2`; `src/block_provider.py` | `BlockResult` (Raised, Dodging, InvalidDuration, NoProvider), `IBlockProvider.TryBlock(float seconds)`, the read-only `GuardFraction`, `BlockProviders.BlockPlayer(float seconds)` on the Player resolver |
+| Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK, BLOCK)`, mode `shared_block_provider`. The one call with an argument: `atom_bindings.runtime_provider` matches its prefix, `BlockProviders.BlockPlayer(`. No consumer changed |
+| Implementer | `Controller.cs.j2` with the `block` ability (`provides_contract`) | `TryBlock(seconds)` refuses InvalidDuration (NaN, infinite or negative), then Dodging (rendered only with dodge or dash), and is the only caller of `RaiseGuard(seconds)`, the only writer of `_blockUntil` and `_lastBlockFrame`. A raise holds the guard until `_blockUntil` and through the next frame; it never shortens one already up. `_isBlocking` is a read-only view, down mid-dodge |
+| Block input | `Update`: `if (blockHeld) TryBlock(0f);` | Both input backends read R; a held key raises the guard each frame |
+| Guard on damage | `Health.cs.j2`: `ReadGuard`; `MicroComposer._emit_context` | `TakeDamage` scales each hit by `1 - Clamp01(ReadGuard())` after the armor stat and before the hurt and invulnerability logic. GameContext points each Health on a blocker's target at the `IBlockProvider` on its own object; a blocker with no Health there is a `[compose.block]` warning |
+| Lowerer | `src/atoms/backends/unity.py:_block` | Emits `BlockProviders.BlockPlayer(seconds)`, then `WaitForSeconds(seconds)` only when Raised; `NoProvider` is a logged error with its remedy, Dodging and InvalidDuration logged warnings. A non-number duration renders as `float.NaN`, refused by the gate |
+| Typed binding | `AtomBinding.runtime_provider` | `{contract: IBlockProvider, host: Player, implementer}`. An attacking-only controller is not a block implementer: `Block` with such a Player warns and gets a contract-only `BlockProvider.cs`. A saved `damage_reduction` is named in `ignored_args` |
+| Ownership audit | `unity:AtomDef:Block`, `shared_block_provider` | Built by the same `_provider_connection` helper, through an eighth `_GATE_PROOFS` entry. The seam requires the dodge refusal, the input's gate call, `GuardFraction`, Health's absorb line and the compose bridge, so a damage path that stops reading the guard loses the seam |
+
+Per-variant coverage is the same split as every other provider: the twelve
+variants that render `Controller.cs.j2` keep `block`. The vehicles and pointer
+prune it, and multi_mode renders another template. For those five the atom has
+no implementer: a build warning and a contract-only copy, so it compiles and
+refuses at runtime.
+
+Decisions:
+
+- **A sixth contract.** The guard is not an attack: it has its own section, a
+  duration rather than a cooldown, and a reader on the damage path. A fighter
+  may block without any attack.
+- **The guard reaches Health through a GameContext bridge.** Health is a
+  separate micro and must not name the controller, so it reads a delegate
+  (`ReadGuard`, on `ReadStat`'s pattern) that GameContext wires per object.
+  An enemy's Health is never wired to the Player's guard.
+- **`duration` replaces `damage_reduction`.** How much a block absorbs is the
+  controller's serialized `blockReduction` (0.7 by default), the number the
+  held key already used; a second fraction per atom would be a second owner.
+  What the atom needs is how long to hold the guard: `duration` in seconds,
+  default 1.0, 0 for one frame. Its duration is `duration_param`, and the step
+  lasts as long as the guard when Raised.
+- **The flag stays readable.** The Step 3 prompt names `_isBlocking`, so saved
+  schemas may read it; reads compile, a write is CS0200. The prompt now says
+  read-only (a prompt change, declared).
+- **A refused raise never re-times.** An unparseable or non-finite duration is
+  emitted as what it is and refused by the gate by name, never defaulted.
+
+Evidence: `tests/test_block_provider.py` (103 tests: variant split,
+per-variant gate and read-only flag, the dodge refusal with dodge and with
+dash, both input backends, reserved names, the Step 3 prompt, ability
+restoration, Health's absorb order, the compose bridge and its warning, the
+registry, lowerer, invalid durations, binding, retired `damage_reduction`,
+generation with and without an implementer, other-contract Players, an entity
+route, replay and drift, the ownership seam and its mutations of the input,
+the dodge refusal, Health and the bridge, inventories, per-variant Roslyn
+compiles, and compiles of the bridge as composed), and the Play Mode
+acceptance. `BlockProviderPlayModeTests` runs every variant's block-only
+blocker with a `GuardHealth` and the generated `GameContext`: the bridge wires
+the Player's Health and not a bystander's, a hit lands whole with the guard
+down, `TryBlock(0f)` absorbs 7 of 10 on this actor only through the next frame,
+invalid durations refuse, the generated `RampartBehavior`
+(`entities[Rampart].atoms` = `[Block 0.5 s, Despawn self]`) raises the guard and
+despawns only after it drops, and a shorter raise never cuts a longer one. A
+block-and-dodge `GuardDodger` drops its guard mid-dodge and refuses Dodging
+through the gate and the atom. The no-provider case covers no Player and a
+kick-only Player, whose Health takes the hit whole.
+
 ## Ownership and reachability
 
 - Schema-level atoms lower into `GameSequencer.Start`, hosted by every gameplay
@@ -775,8 +860,10 @@ melee-only Player.
   `MeleeAttack` its melee-provider gate (`shared_melee_provider`),
   `PrimaryAttack` its primary-attack-provider gate
   (`shared_primary_attack_provider`), `SecondaryAttack` its
-  secondary-attack-provider gate (`shared_secondary_attack_provider`), and
-  movement, physics and avatar ownership are unchanged.
+  secondary-attack-provider gate (`shared_secondary_attack_provider`),
+  `Block` its block-provider gate (`shared_block_provider`), whose guard the
+  Health micro reads through a GameContext bridge, and movement, physics and
+  avatar ownership are unchanged.
 
 ## Migration queue and compatibility
 
@@ -791,7 +878,7 @@ slice. It is a ratchet, not a second public API or implementation table.
 | S3 | Structural representative closure implemented; preserve explicit unattached/missing-provider abstentions in `mechanic_ownership_inventory.json` |
 | S4 | Done in R2: typed route bindings in `meta.atom_bindings` with versioned replay; GameSequencer attached; Unity companions retired; dynamic atom references checked per build |
 | S5 | Done in R3: `Shoot` lowered through `IFiringProvider.TryFire`, the gate the fire input calls; ammo, cooldown, reload, pool and no-provider refusals tested |
-| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, `MeleeAttack` through `IMeleeProvider.TryMeleeAttack`, `PrimaryAttack` through `IPrimaryAttackProvider.TryPrimaryAttack` and `SecondaryAttack` through `ISecondaryAttackProvider.TrySecondaryAttack`, in every variant that implements each; 18 controller atoms remain, one behavior per PR, with per-variant advancing tests |
+| S6 | In progress (R4): `Reload` and `CycleWeapon` lowered through `IFiringProvider.TryReload` / `TryCycleWeapon`, `ThrowGrenade` through `IGrenadeProvider.TryThrowGrenade`, `MeleeAttack` through `IMeleeProvider.TryMeleeAttack`, `PrimaryAttack` through `IPrimaryAttackProvider.TryPrimaryAttack`, `SecondaryAttack` through `ISecondaryAttackProvider.TrySecondaryAttack` and `Block` through `IBlockProvider.TryBlock` (its guard read by Health), in every variant that implements each; 17 controller atoms remain, one behavior per PR, with per-variant advancing tests |
 | S7–S8 | Migrate legal board operations and rules progression through one owner |
 
 The audit does not alter schemas, atom names, aliases, emitted C#, GUIDs or scene

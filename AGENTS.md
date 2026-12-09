@@ -92,10 +92,13 @@ controller's fire input also calls; since R4 `Reload` reaches that provider's
 `MeleeAttack` reaches the melee provider's `IMeleeProvider.TryMeleeAttack`,
 which the melee input also calls, `PrimaryAttack` reaches the
 primary-attack provider's `IPrimaryAttackProvider.TryPrimaryAttack`, which the
-punch input also calls, and `SecondaryAttack` reaches the secondary-attack
+punch input also calls, `SecondaryAttack` reaches the secondary-attack
 provider's `ISecondaryAttackProvider.TrySecondaryAttack`, which the kick input
-also calls. The controller template owns weapon, grenade, melee, punch and
-kick state.
+also calls, and `Block` reaches the block provider's
+`IBlockProvider.TryBlock(seconds)`, which the held block input also calls;
+the Player's Health reads that guard through `ReadGuard`, which GameContext
+wires. The controller template owns weapon, grenade, melee, punch, kick and
+guard state.
 
 The support authority is `python -m src.atoms.support_audit --check`, with derived
 `docs/atom_backend_inventory.json` and reviewed legacy debt in

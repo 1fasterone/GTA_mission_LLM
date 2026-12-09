@@ -38,7 +38,7 @@ Reviewed on main `538b4d3` (2026-12-02).
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
 | S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). `PrimaryAttack` lowered through a fourth contract, `IPrimaryAttackProvider.TryPrimaryAttack`, in all 12, striking through the melee swing's shared `StrikeAhead` (#328, see "R4 progress: PrimaryAttack"). `SecondaryAttack` lowered through a fifth contract, `ISecondaryAttackProvider.TrySecondaryAttack`, in all 12, on the same `StrikeAhead` (#329, see "R4 progress: SecondaryAttack"). 18 baseline entries still name S6; controller stays in `protected_template_owners`. With SecondaryAttack: support audit Unity 78 executable / 18 descriptive, ownership audit 11 `connected_and_owned` / 1 `retired` |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). `PrimaryAttack` lowered through a fourth contract, `IPrimaryAttackProvider.TryPrimaryAttack`, in all 12, striking through the melee swing's shared `StrikeAhead` (#328, see "R4 progress: PrimaryAttack"). `SecondaryAttack` lowered through a fifth contract, `ISecondaryAttackProvider.TrySecondaryAttack`, in all 12, on the same `StrikeAhead` (#329, see "R4 progress: SecondaryAttack"). `Block` lowered through a sixth contract, `IBlockProvider.TryBlock`, in all 12, and its guard now reaches the Player's Health (branch `claude/r4-s6-block`, see "R4 progress: Block"). 17 baseline entries still name S6; controller stays in `protected_template_owners`. With Block: support audit Unity 79 executable / 17 descriptive, ownership audit 12 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
 
 Merged since the last review but not mechanics slices, so not in the table:
@@ -52,7 +52,11 @@ layout reserves instance bodies and chord-spaces rings; see
 pid the lock holder reports, not the Windows venv launcher's); and #322
 (follows #309: `self` lowers to the host in every Unity scene lookup, and
 `Despawn self` on a shared scene host is reported; see
-`docs/ATOM_BACKEND_SUPPORT.md`).
+`docs/ATOM_BACKEND_SUPPORT.md`). After #329: #330 (a briefed exit altitude
+outranks a schema pull figure in the corridor height), #331 (the skydive
+end-to-end run: drop-course layout, a just-exited spawn, and authored-code
+checks that reach the Editor gate) and #332 (ArenaPlane regions, one per
+group, through the provenance record); see `docs/LAYOUT_ARCHETYPES.md`.
 
 ## Remaining plan
 
@@ -75,7 +79,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, 18 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, `Block` on `claude/r4-s6-block`, 17 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Block` took a sixth contract whose guard reaches Health through a GameContext bridge; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -648,8 +652,80 @@ Evidence (local, this branch):
   and a melee-only Player, each refuse NoProvider with the error).
 
 Not covered: hardware K input in Play Mode (batchmode cannot drive it; the
-`Update -> TrySecondaryAttack` call is proven structurally). The fighting
-atoms `Block`, `Dodge` and `Grab` are still baselined for S6.
+`Update -> TrySecondaryAttack` call is proven structurally). (`Block`: see the
+next section.)
+
+### R4 progress: Block
+
+Branch `claude/r4-s6-block`. The seventh S6 behavior, on a sixth contract.
+`unity:Block` left the baseline (17 S6 entries remain). The controller stays
+in `protected_template_owners`.
+
+Before this step, holding R set a private `_isBlocking` flag, and the block was
+broken twice over on main (`3c4b3f4`; see Evidence):
+
+1. A controller with `block` and neither `dodge` nor `dash` did not compile:
+   the block line read dodge's `_isDodging`, which only the dodge section
+   declares (CS0103).
+2. Nothing read the flag. `blockReduction` was a serialized field with no
+   reader, `IsBlocking` had no caller, and Health had no guard, so a raised
+   block absorbed nothing.
+
+The `Block` atom was descriptive: its `damage_reduction` param went nowhere.
+
+| Item | Change |
+| --- | --- |
+| Sixth contract | `IBlockProvider` (`BlockProvider.cs.j2`, `src/block_provider.py`): `BlockResult` (Raised, Dodging, InvalidDuration, NoProvider), `TryBlock(float seconds)`, the read-only `GuardFraction`, and `BlockProviders.BlockPlayer(float seconds)` on the Player resolver. `provider_contracts.CONTRACTS` is now `(FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK, BLOCK)`. Block's is the one atom call that takes an argument, so the registry matches it by its prefix, `BlockProviders.BlockPlayer(`; no consumer changed. |
+| One gate | `Controller.cs.j2` makes `public BlockResult TryBlock(float seconds)` the gate. It refuses InvalidDuration (NaN, infinite or negative), then Dodging (only when dodge or dash is present), and is the only caller of `RaiseGuard(seconds)`. The input is `if (blockHeld) TryBlock(0f);` in both input backends. |
+| Guard | Two fields replace the flag: `_blockUntil` (a timed raise holds the guard until then) and `_lastBlockFrame` (any raise holds it through the next frame, so a held key keeps it up). Only `RaiseGuard` writes them, and a raise never shortens one already up. `_isBlocking` survives as a read-only property because the Step 3 prompt advertised it: authored reads still compile, a write is CS0200. It reads `_isDodging` only when the dodge section is there, which fixes defect 1. |
+| Guard reaches damage | `GuardFraction` is `Clamp01(blockReduction)` while the guard is up, else 0. `Health.cs.j2` gains `public System.Func<float> ReadGuard`, and `TakeDamage` scales each hit by `1 - Clamp01(ReadGuard())` after the armor stat and before anything else sees it, so a full guard spends no hurt and no invulnerability window. `MicroComposer._emit_context` wires `ReadGuard` for every Health class on a blocker's target, per object (`GetComponent<IBlockProvider>()` on the Health's own object, never `Get<T>()`'s first match). A blocker with no Health on its target is a `[compose.block]` warning with its remedy. This fixes defect 2. |
+| Lowerer | `_block` emits `BlockProviders.BlockPlayer(seconds)` and, only when the result is Raised, `WaitForSeconds(seconds)`, so the route's next step runs once the guard drops. NoProvider is a logged error with its remedy; Dodging and InvalidDuration are logged warnings. A duration that is not a number renders as `float.NaN`, so the gate refuses it by name rather than the lowerer re-timing it. |
+| Vocabulary | `Block` takes one parameter, `duration` (float seconds, default 1.0; 0 holds the guard through the next frame), and its duration is `duration_param`. `damage_reduction` is retired: the fraction is the controller's serialized `blockReduction`. `ignored_args` now also names undeclared args on a provider-lowered atom, so a saved `damage_reduction` is reported per build ("declares only duration"), never honoured. |
+| Step 3 prompt | Declared prompt change: the controller micro's `SCHEMA_PROMPT` still names `_isBlocking`, now marked "read-only: whether the guard is up", on its own line. The controller's reserved names gain `_blockuntil`, `_lastblockframe`, `tryblock`, `raiseguard` and `guardfraction`; Health's gain `readguard`. Authored code naming the gate, `GuardFraction`, `_blockUntil` or `_lastBlockFrame` restores the `block` ability. |
+| Ownership audit | `unity:AtomDef:Block` is `shared_block_provider` / `connected_and_owned` by `ControllerPipeline`, through an eighth `_GATE_PROOFS` entry. Its seam requires the gate's dodge refusal, the input's gate call, `GuardFraction`, Health's absorb line and the compose bridge, so a Health or compose that stops reading the guard loses the seam. `_provider_seam` shows a prefix call as `BlockPlayer(...)`. |
+
+Evidence (local, this branch):
+
+- Red, defect 1, on main's templates (a worktree of `3c4b3f4`): a block-only
+  controller compiled with Roslyn against the real Unity 6000.1.4f1 reference
+  assemblies failed in 12 of 12 variants, each with CS0103 `_isDodging`. The
+  same probe on this branch: 0 of 12 failed. The probe is scratch evidence; the
+  committed suite compiles every variant.
+- Red, defect 2, structural on main: the only references to `_isBlocking`,
+  `blockReduction` and `IsBlocking` in templates and source are their
+  declarations and the input's write, and `Health.cs.j2` names no guard.
+- `tests/test_block_provider.py`: 103 tests. Per variant: the gate, the
+  read-only flag, `RaiseGuard` as the only writer and the contract in all 12
+  block variants; their absence plus the no-implementer warning and
+  contract-only copy in all 5 others; and a Roslyn compile of each block-only
+  variant with the lowered `Block` (a valid and a NaN duration). Plus the dodge
+  refusal with dodge and with dash, both input backends, the Health absorb
+  order, the compose bridge (player Health wired, enemy Health not, no blocker
+  no bridge, the warning), ownership mutations of the input, the dodge
+  refusal, Health and the bridge, and compiles with dodge, with all six
+  contracts, of the contract-only atom, of an authored read (and a CS0200
+  write) of `_isBlocking`, and of the blocker, Health and GameContext as
+  composed. The other provider suites now use `Dodge` as the still-descriptive
+  example.
+- `tools/run_firing_provider_acceptance.ps1`:
+  `I:\UnityAcceptance\FiringProvider_20261209_143445` compiled every shooter,
+  thrower, melee attacker, puncher, kicker and the 12 blockers (plus a
+  block-and-dodge `GuardDodger`) in a real Unity 6000.1.4f1 Editor with 0 C#
+  errors, and Play Mode passed 102 of 102: the earlier 88 plus 12
+  `BLOCK_PROVIDER_VARIANT_PASS` (guard=0.7 health=64 bystander=90: GameContext
+  wires the Player's Health and not a bystander's; a hit lands whole with the
+  guard down; `TryBlock(0f)` absorbs 7 of 10 on this actor only and holds
+  through the next frame; NaN, infinite and negative durations refuse
+  InvalidDuration; the `Rampart` entity's lowered atom raises the guard and its
+  `Despawn self` runs only after 0.5 s; a longer raise is not shortened),
+  `BLOCK_PROVIDER_DODGING_PASS` (mid-dodge the gate and the atom refuse
+  Dodging, with the warning) and `BLOCK_PROVIDER_NO_PROVIDER_PASS` (no Player,
+  then a kick-only Player, each refuse NoProvider with the error, and its
+  Health takes the hit whole).
+
+Not covered: hardware R input in Play Mode (batchmode cannot drive it; the
+`Update -> TryBlock` call is proven structurally). The fighting atoms `Dodge`
+and `Grab` are still baselined for S6.
 
 ## Trace answer
 

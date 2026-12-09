@@ -124,6 +124,19 @@ fails validation too: every representative route has a provider.
   `TrySecondaryAttack()` and to kick through `StrikeAhead()`, and the same two
   strike tokens. A regression in the shared strike therefore costs the melee,
   primary and secondary routes their seams together.
+- Unity `Block` lowers to `BlockProviders.BlockPlayer(seconds)`, which calls
+  `IBlockProvider.TryBlock(seconds)` on the Player: the same gate the
+  controller's `Update` held block (R) input calls (R4, S6). It is the route
+  on the sixth contract, so its mode is `shared_block_provider` and its owner
+  is read from the template classes that implement `IBlockProvider`. Same
+  helper, same owner (`ControllerPipeline`). Its call takes an argument, so the
+  seam matches its prefix and shows it as `BlockPlayer(...)`. The seam requires
+  the input to call the gate, the gate to refuse Dodging itself, `RaiseGuard()`
+  to be reached from exactly one call site inside `TryBlock()`, the controller
+  to expose `GuardFraction`, the Health template to scale each hit by
+  `ReadGuard`, and `MicroComposer` to wire `ReadGuard` to the `IBlockProvider`
+  on the Health's own object. A guard that no longer reaches damage loses the
+  seam.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

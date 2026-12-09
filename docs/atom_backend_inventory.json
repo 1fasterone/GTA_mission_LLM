@@ -162,7 +162,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:333"
+        "src/atoms/controller.py:340"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -204,7 +204,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:431"
+        "src/atoms/controller.py:441"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -441,7 +441,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:345"
+        "src/atoms/controller.py:355"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -548,7 +548,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:360"
+        "src/atoms/controller.py:370"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -592,7 +592,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:376"
+        "src/atoms/controller.py:386"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -806,7 +806,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:443"
+        "src/atoms/controller.py:453"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -827,7 +827,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:398"
+        "src/atoms/controller.py:408"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -848,7 +848,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:408"
+        "src/atoms/controller.py:418"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -869,7 +869,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:418"
+        "src/atoms/controller.py:428"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -1692,7 +1692,7 @@
       "category": "controller",
       "classification": "unsupported",
       "definitions": [
-        "src/atoms/controller.py:388"
+        "src/atoms/controller.py:398"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2155,14 +2155,14 @@
       "atom": "Block",
       "backend": "unity",
       "category": "controller",
-      "classification": "descriptive",
+      "classification": "executable",
       "definitions": [
-        "src/atoms/controller.py:333"
+        "src/atoms/controller.py:340"
       ],
       "emission_fixture": "AtomDef defaults",
-      "emission_smoke": "not_applicable",
-      "evidence": "no lowerer",
-      "handler": null,
+      "emission_smoke": "passed",
+      "evidence": "deterministic default-argument emission only",
+      "handler": "src/atoms/backends/unity.py:_block",
       "runtime_acceptance": "unverified",
       "structural_fixture": "tests/test_atom_support_audit.py"
     },
@@ -2199,7 +2199,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:431"
+        "src/atoms/controller.py:441"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2436,7 +2436,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:345"
+        "src/atoms/controller.py:355"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2543,7 +2543,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:360"
+        "src/atoms/controller.py:370"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2587,7 +2587,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:376"
+        "src/atoms/controller.py:386"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2801,7 +2801,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:443"
+        "src/atoms/controller.py:453"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2822,7 +2822,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:398"
+        "src/atoms/controller.py:408"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2843,7 +2843,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:408"
+        "src/atoms/controller.py:418"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -2864,7 +2864,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:418"
+        "src/atoms/controller.py:428"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -3687,7 +3687,7 @@
       "category": "controller",
       "classification": "descriptive",
       "definitions": [
-        "src/atoms/controller.py:388"
+        "src/atoms/controller.py:398"
       ],
       "emission_fixture": "AtomDef defaults",
       "emission_smoke": "not_applicable",
@@ -5171,91 +5171,91 @@
       "atom": "WireBoardToObjectives",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:1025"
+        "src/unity_compose.py:1027"
       ]
     },
     {
       "atom": "WireFSMToAnimator",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:880"
+        "src/unity_compose.py:882"
       ]
     },
     {
       "atom": "WireGroundedBridge",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:946"
+        "src/unity_compose.py:948"
       ]
     },
     {
       "atom": "WireHealthToAudio",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:861"
+        "src/unity_compose.py:863"
       ]
     },
     {
       "atom": "WireHealthToFSM",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:828"
+        "src/unity_compose.py:830"
       ]
     },
     {
       "atom": "WireHealthToHUD",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:814"
+        "src/unity_compose.py:816"
       ]
     },
     {
       "atom": "WireInputToController",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:914"
+        "src/unity_compose.py:916"
       ]
     },
     {
       "atom": "WireInputToFSM",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:926"
+        "src/unity_compose.py:928"
       ]
     },
     {
       "atom": "WireInventoryToHUD",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:1323"
+        "src/unity_compose.py:1325"
       ]
     },
     {
       "atom": "WireObjectivesToHUD",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:1267"
+        "src/unity_compose.py:1269"
       ]
     },
     {
       "atom": "WireReachTargetRelay",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:1171"
+        "src/unity_compose.py:1173"
       ]
     },
     {
       "atom": "WireTriggerToEscortObjective",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:1066"
+        "src/unity_compose.py:1068"
       ]
     },
     {
       "atom": "WireTriggerToSave",
       "resolution": "registered",
       "sources": [
-        "src/unity_compose.py:963"
+        "src/unity_compose.py:965"
       ]
     }
   ],
@@ -5266,8 +5266,8 @@
       "unsupported": 70
     },
     "unity": {
-      "descriptive": 18,
-      "executable": 78
+      "descriptive": 17,
+      "executable": 79
     }
   }
 }
