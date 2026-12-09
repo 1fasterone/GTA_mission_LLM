@@ -3321,25 +3321,15 @@ def _layout_arena_plane(
             "positions honoring spacing/scale"
         )
 
-    regions = [
-        WorldRegion(name=e.name, entities=[e.name],
-                    bounds=[slots[e.name][0] - slots[e.name][2],
-                            slots[e.name][1] - slots[e.name][2],
-                            slots[e.name][0] + slots[e.name][2],
-                            slots[e.name][1] + slots[e.name][2]])
-        for e in packable
-    ] + [
-        WorldRegion(name=e.name, entities=[e.name],
-                    bounds=[e.origin_offset[0] - e.group_radius,
-                            e.origin_offset[1] - e.group_radius,
-                            e.origin_offset[0] + e.group_radius,
-                            e.origin_offset[1] + e.group_radius])
-        for e in preplaced
-    ]
-    if schema.world_spec is None:
-        schema.world_spec = WorldSpec(regions=regions)
-    else:
-        schema.world_spec.regions = list(schema.world_spec.regions) + regions
+    # Same regions, same record as every other archetype. The final Step-5
+    # pass re-lays out everything the first pass baked, and those groups come
+    # back as preplaced: `_regions_for` reads origin_offset +/- group_radius
+    # for packed and preplaced alike, so both passes write the same rectangle
+    # (the packer's reserved radius did not survive into the second pass).
+    # `_attach_regions` replaces what the last pass recorded instead of
+    # appending another copy, and never deletes or duplicates a region the
+    # layout did not write.
+    msgs.extend(_attach_regions(schema, _regions_for(packable, preplaced)))
 
     return msgs
 
