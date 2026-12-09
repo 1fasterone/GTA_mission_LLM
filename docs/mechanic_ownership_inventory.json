@@ -4,38 +4,38 @@
       "consumers": [
         "src/capability_resolver.py:260",
         "src/capability_resolver.py:317",
-        "src/unity_generator.py:2520",
-        "src/atom_bindings.py:362"
+        "src/unity_generator.py:2551",
+        "src/atom_bindings.py:367"
       ],
       "producer": "UnitySchema.atoms",
-      "source": "src/unity_schema.py:1310"
+      "source": "src/unity_schema.py:1331"
     },
     {
       "consumers": [
         "src/capability_resolver.py:317",
-        "src/unity_generator.py:2520"
+        "src/unity_generator.py:2551"
       ],
       "producer": "MicrogensSpec.atoms",
-      "source": "src/unity_schema.py:1009"
+      "source": "src/unity_schema.py:1030"
     },
     {
       "consumers": [
         "src/unity_resolver.py:307",
-        "src/unity_generator.py:2520",
-        "src/atom_bindings.py:362"
+        "src/unity_generator.py:2551",
+        "src/atom_bindings.py:367"
       ],
       "descriptor_source": "src/atoms/behavior_map.py:31",
       "producer": "EntitySpec.atoms and behavior map",
-      "source": "src/unity_schema.py:346"
+      "source": "src/unity_schema.py:366"
     },
     {
       "consumers": [
         "src/unity_resolver.py:307",
-        "src/unity_generator.py:2520",
-        "src/atom_bindings.py:362"
+        "src/unity_generator.py:2551",
+        "src/atom_bindings.py:367"
       ],
       "producer": "UnityScript.atoms",
-      "source": "src/unity_schema.py:1230"
+      "source": "src/unity_schema.py:1251"
     },
     {
       "consumers": [
@@ -134,16 +134,16 @@
         "GameSequencer"
       ],
       "provenance": [
-        "src/atom_bindings.py:362",
-        "src/atom_bindings.py:528",
-        "src/unity_generator.py:2520",
+        "src/atom_bindings.py:367",
+        "src/atom_bindings.py:542",
+        "src/unity_generator.py:2551",
         "templates/unity/GameSequencer.cs.j2:12",
         "templates/unity/scene.unity.j2:1282"
       ],
       "provider": "src/atoms/backends/unity.py:319",
       "retired_by": null,
       "runtime_acceptance": "unverified",
-      "selection": "src/unity_schema.py:1310",
+      "selection": "src/unity_schema.py:1331",
       "template_owner_preserved": null
     },
     {
@@ -187,7 +187,7 @@
         "templates/unity/compose/GameWiring.cs.j2:40",
         "templates/unity/scene.unity.j2:1384"
       ],
-      "provider": "src/atoms/backends/unity.py:910",
+      "provider": "src/atoms/backends/unity.py:970",
       "retired_by": null,
       "runtime_acceptance": "unverified",
       "selection": "src/unity_compose.py:914",
@@ -251,7 +251,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:201",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -286,7 +286,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:230",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -320,7 +320,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:246",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -355,7 +355,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:264",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -391,7 +391,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:281",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -429,7 +429,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:303",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",
@@ -467,7 +467,7 @@
       ],
       "provenance": [
         "src/atom_bindings.py:157",
-        "src/atom_bindings.py:346",
+        "src/atom_bindings.py:351",
         "src/atoms/controller.py:322",
         "src/micro/controller.py:1070",
         "src/micro/controller.py:162",

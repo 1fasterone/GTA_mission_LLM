@@ -666,8 +666,62 @@ def _toggle_collision(args: dict) -> str:
 
 # ── Input atoms ───────────────────────────────────────────────────────────────
 
+# The legacy Input Manager axes every generated project has. Step 6 writes no
+# ProjectSettings/InputManager.asset, so Unity creates its default one when the
+# project first opens, and these are that file's axis names (its keyboard and
+# joystick entries share them). Any other name makes `Input.GetButton*` /
+# `Input.GetAxis*` throw ArgumentException ("Input Button MoveX is not setup")
+# on every call. Live, skydive_rings 2026-12-06: Step 3 input bindings named
+# MoveX, MoveY, Dive and DeployParachute, BindAction lowered them verbatim,
+# and the exception failed all 18 PlayMode tests of a project that compiled
+# clean. A name outside this set is not lowered (see `_undefined_input`).
+LEGACY_INPUT_AXES: frozenset[str] = frozenset({
+    "Horizontal", "Vertical", "Fire1", "Fire2", "Fire3", "Jump",
+    "Mouse X", "Mouse Y", "Mouse ScrollWheel", "Submit", "Cancel",
+})
+
+# atom -> (the arg naming the Input Manager entry it reads, that arg's default)
+_INPUT_NAME_ARGS: dict[str, tuple[str, str]] = {
+    "BindAction":      ("action_name", "Jump"),
+    "BindAxis":        ("axis_name",   "Horizontal"),
+    "ReadInput":       ("action_name", "Fire1"),
+    "MapInputToEvent": ("action_name", "Fire1"),
+}
+
+
+def _input_name(atom: str, args: dict) -> str:
+    key, default = _INPUT_NAME_ARGS[atom]
+    return _s(args.get(key, default))
+
+
+def undefined_legacy_inputs(atom: str, args: dict | None) -> list[str]:
+    """The Input Manager names `atom` reads that a generated project lacks.
+
+    Empty for every atom that reads no input, and for a name in
+    LEGACY_INPUT_AXES. Matching is exact: Unity looks the name up as written.
+    """
+    if atom not in _INPUT_NAME_ARGS:
+        return []
+    name = _input_name(atom, dict(args or {}))
+    return [] if name in LEGACY_INPUT_AXES else [name]
+
+
+def _undefined_input(atom: str, name: str) -> str:
+    """The abstention a lowerer emits in place of a throwing Input call.
+
+    A comment only: no statement runs, so the sequence carries on past it.
+    `atom_bindings` names the abstention and its remedy at generation time.
+    """
+    shown = " ".join(name.split())   # a line comment must stay on one line
+    return (f"// {atom}: '{shown}' is not an axis of this project's Input Manager "
+            "(Unity's default axes only); not lowered: Input would throw "
+            "ArgumentException at runtime")
+
+
 def _bind_action(args: dict) -> str:
-    action = _s(args.get("action_name", "Jump"))
+    action = _input_name("BindAction", args)
+    if action not in LEGACY_INPUT_AXES:
+        return _undefined_input("BindAction", action)
     event  = _s(args.get("event_name",  "OnJump"))
     return (
         f"// BindAction: '{action}' -> SendMessage(\"{event}\")\n"
@@ -677,7 +731,9 @@ def _bind_action(args: dict) -> str:
 
 
 def _bind_axis(args: dict) -> str:
-    axis  = _s(args.get("axis_name",  "Horizontal"))
+    axis  = _input_name("BindAxis", args)
+    if axis not in LEGACY_INPUT_AXES:
+        return _undefined_input("BindAxis", axis)
     param = _s(args.get("param_name", "MoveX"))
     sens  = _f(args.get("sensitivity", 1.0))
     safe  = param.replace(" ", "_").replace("-", "_")
@@ -688,7 +744,9 @@ def _bind_axis(args: dict) -> str:
 
 
 def _read_input(args: dict) -> str:
-    action = _s(args.get("action_name", "Fire1"))
+    action = _input_name("ReadInput", args)
+    if action not in LEGACY_INPUT_AXES:
+        return _undefined_input("ReadInput", action)
     flag   = _s(args.get("set_flag",    "OnFire"))
     return (
         f"if (Input.GetButton(\"{action}\"))\n"
@@ -697,7 +755,9 @@ def _read_input(args: dict) -> str:
 
 
 def _map_input_to_event(args: dict) -> str:
-    action    = _s(args.get("action_name", "Fire1"))
+    action    = _input_name("MapInputToEvent", args)
+    if action not in LEGACY_INPUT_AXES:
+        return _undefined_input("MapInputToEvent", action)
     event     = _s(args.get("event_name",  "OnAction"))
     threshold = _f(args.get("threshold",    0.5))
     return (

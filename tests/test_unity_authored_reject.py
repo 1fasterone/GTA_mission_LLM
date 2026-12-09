@@ -400,7 +400,11 @@ def test_plan_apply_leaves_the_structural_tail_alone():
 # shadows an enclosing one (CS0136), a static member the composed class lacks
 # (CS0117 PlayerController.Instance), and a caller of a rejected member.
 
-def _unity_references():
+def _unity_references(*, package_assemblies: bool = False):
+    """The machine's Unity Editor profile. ENGINE-ONLY unless asked: the binding
+    fixture below proves what an unresolved package namespace may excuse, so it
+    must not change with whatever `component_api.package_assemblies` this
+    machine's config.yaml points at."""
     from pathlib import Path
 
     import yaml
@@ -414,6 +418,14 @@ def _unity_references():
     local = root / "config.yaml"
     config = yaml.safe_load((local if local.is_file() else root / "config.example.yaml")
                             .read_text(encoding="utf-8")) or {}
+    section = dict(config.get("component_api") or {})
+    if package_assemblies:
+        if not section.get("package_assemblies"):
+            pytest.skip("no component_api.package_assemblies configured on this machine "
+                        "(python main.py unity-reference-assemblies <compiled project>)")
+    else:
+        section["package_assemblies"] = []
+    config = {**config, "component_api": section}
     paths, evidence = resolve_references(config)
     if not paths:
         if os.environ.get("REQUIRE_UNITY_REFERENCES") == "1":
@@ -769,3 +781,101 @@ def test_step6_names_custom_script_usings_no_record_judged():
     assert "Unity Editor gate" in messages[0]
     schema.meta["component_api_final"] = {"authored_rejections": {"rejections": []}}
     assert unjudged_script_usings(schema) == []
+
+
+# ── rule 1, structural half: a package namespace the pinned major lacks ──────
+# Live, skydive_rings_v2 2026-12-08: the controller and menu micros authored
+# `using Cinemachine;` (the Cinemachine 2.x namespace) in a project whose
+# manifest installs com.unity.cinemachine 3.1.7 (namespace `Unity.Cinemachine`).
+# `_KNOWN_NAMESPACES` lists both spellings, so rule 1 never judged it and the
+# Editor failed with CS0246 twice. Engineer-written fragments of that shape.
+
+def _pinned_schema(unity_version: str = "6000.1", packages=None):
+    from src.unity_schema import UnityPackage, UnitySchema
+    return UnitySchema(
+        project_name="PinFixture", company_name="T", game_type="3D", platform="PC",
+        render_pipeline="URP", unity_version=unity_version, color_space="Linear",
+        description="d", features=[], scenes=["Main"],
+        packages=[UnityPackage(description=d, package_id=p, version=v)
+                  for d, p, v in (packages or [])])
+
+
+def test_a_using_the_installed_cinemachine_major_does_not_declare_is_rejected():
+    """No toolchain needed: the proof is the pin the manifest writes."""
+    controller = Subsystem(kind="controller", name="PlayerController", options={
+        "extra_usings": ["UnityEngine", "Cinemachine"]})
+    menu = Subsystem(kind="menu", name="PauseMenu", options={
+        "extra_usings": ["UnityEngine.UI", "Cinemachine", "Unity.Cinemachine"]})
+    schema = _pinned_schema(packages=[("cinemachine", "com.unity.cinemachine", "3.1.7")])
+    composer = MicroComposer("RejectFixture")
+    plan = screen_authored_fragments(composer, [controller, menu], schema=schema)
+    rows = plan.record()["rejections"]
+    assert [(r["subsystem"]["kind"], r["channel"], r["original"], r["reason"])
+            for r in rows] == [
+        ("controller", "extra_usings", "Cinemachine", "unknown_namespace"),
+        ("menu", "extra_usings", "Cinemachine", "unknown_namespace"),
+    ]
+    assert "com.unity.cinemachine 3.1.7" in rows[0]["detail"]
+    assert "Unity.Cinemachine" in rows[0]["detail"]
+    assert "Cinemachine" not in _shipped(composer, controller).extra_usings
+    assert _shipped(composer, menu).extra_usings == ["UnityEngine.UI", "Unity.Cinemachine"]
+
+
+def test_the_retired_namespace_follows_the_pinned_major():
+    from src.unity_authored_reject import retired_package_namespaces
+    # No package entry: the packages.json pin for the Unity version decides.
+    assert set(retired_package_namespaces(_pinned_schema("6000.1"))) == {"Cinemachine"}
+    assert set(retired_package_namespaces(_pinned_schema("2022.3"))) == {"Unity.Cinemachine"}
+    # The resolved package entry outranks the version table.
+    pinned = _pinned_schema("2022.3", packages=[("cm", "com.unity.cinemachine", "3.1.7")])
+    assert set(retired_package_namespaces(pinned)) == {"Cinemachine"}
+    # An unknown pin proves nothing, so nothing is retired.
+    assert retired_package_namespaces(None) == {}
+    odd = _pinned_schema("6000.1", packages=[("cm", "com.unity.cinemachine", "9.0.0")])
+    assert retired_package_namespaces(odd) == {}
+
+
+def test_without_a_schema_no_known_namespace_is_retired():
+    """The structural half needs the project's pin; without a schema the old
+    behaviour holds and `using Cinemachine;` is left to the Editor gate."""
+    controller = Subsystem(kind="controller", name="PlayerController", options={
+        "extra_usings": ["Cinemachine"]})
+    composer = MicroComposer("RejectFixture")
+    plan = screen_authored_fragments(composer, [controller])
+    assert plan.record()["rejections"] == []
+    assert "Cinemachine" in _shipped(composer, controller).extra_usings
+
+
+# ── rule 4 with package assemblies in the profile ────────────────────────────
+# Live, skydive_rings_v2 2026-12-08: the waypoint micro authored
+# `private RingCourseSystem _ringCourseSystem` (the project's custom script is
+# `RingCourse`). The waypoint template imports UnityEngine.UI, which an
+# engine-only profile cannot resolve, so rule 4 recorded the CS0246 as
+# unverified and the Editor failed. With the harvested package assemblies
+# (`unity-reference-assemblies`), UnityEngine.UI resolves and the error is
+# proven. Engineer-written fragments of that shape.
+
+def test_with_package_assemblies_an_undeclared_type_in_a_ui_file_is_rejected():
+    from src.unity_authored_check import final_component_record
+    from src.unity_schema import UnitySchema, UnityScript
+    config = _unity_references(package_assemblies=True)
+    subs = [Subsystem(kind="waypoint", name="Waypoint", options={"extra_fields": [
+        {"name": "_ringCourseSystem", "type": "RingCourseSystem", "default": "null"},
+        {"name": "_ringCourse", "type": "RingCourse", "default": "null"},
+        {"name": "_label", "type": "Text", "default": "null"}]})]
+    schema = UnitySchema(project_name="PackageBinding", company_name="T", game_type="3D",
+                         platform="PC", render_pipeline="Built-in", unity_version="6000.1",
+                         color_space="Linear", description="d", features=[],
+                         scenes=["Main"], packages=[],
+                         scripts=[UnityScript(name="RingCourse", type="custom",
+                                              description="d")])
+    record, _warnings = final_component_record(MicroComposer("PackageBinding"), subs,
+                                               config, schema)
+    rejections = record["authored_rejections"]
+    proven = {(r["subsystem"]["kind"], r["member"]): r for r in rejections["rejections"]}
+    assert set(proven) == {("waypoint", "_ringCourseSystem")}
+    row = proven[("waypoint", "_ringCourseSystem")]
+    assert row["reason"] == "binding_error"
+    assert "CS0246" in row["detail"] and "RingCourseSystem" in row["detail"]
+    assert "UnityEngine.UI" not in rejections["binding"]["unresolved_namespaces"]
+    assert rejections["binding"]["unverified"] == []

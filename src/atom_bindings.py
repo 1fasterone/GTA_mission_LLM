@@ -185,6 +185,10 @@ class AtomBinding(BaseModel):
     # Lowered atoms only: its emitted C# destroys the host it runs on
     # (`Despawn self` -> `Destroy(gameObject);`).
     destroys_host: bool = False
+    # Lowered input atoms only: Input Manager names it reads that a generated
+    # project does not define. Its lowerer emits an abstention comment in
+    # place of the Input call, which would throw ArgumentException at runtime.
+    undefined_inputs: list[str] = Field(default_factory=list)
 
     @property
     def host_dependent(self) -> bool:
@@ -242,7 +246,7 @@ def bind_atom(index: int, invocation: AtomInvocation,
     ``implementers`` maps a runtime contract to the composed class that
     implements it in this build (``{"IFiringProvider": "PlayerController"}``).
     """
-    from .atoms.backends.unity import _SNIPPETS
+    from .atoms.backends.unity import _SNIPPETS, undefined_legacy_inputs
 
     name = invocation.atom
     handler = _SNIPPETS.get(name)
@@ -256,7 +260,8 @@ def bind_atom(index: int, invocation: AtomInvocation,
         return AtomBinding(index=index, atom=name, status="lowered",
                            provider=_provider(handler), host_members=host_members(code),
                            runtime_provider=runtime_provider(code, implementers or {}),
-                           ignored_args=ignored, destroys_host=destroys_host(code))
+                           ignored_args=ignored, destroys_host=destroys_host(code),
+                           undefined_inputs=undefined_legacy_inputs(name, args))
     if definition is not None:
         status: AtomStatus = "descriptive" if "unity" in definition.engines else "unsupported"
         return AtomBinding(index=index, atom=name, status=status)
@@ -491,6 +496,15 @@ def _route_messages(record: AtomBindings) -> list[str]:
                         "declares no parameters, so arg(s) "
                         f"{', '.join(binding.ignored_args)} change nothing in the "
                         "emitted C#")
+                if binding.undefined_inputs:
+                    from .atoms.backends.unity import LEGACY_INPUT_AXES
+                    messages.append(
+                        f"atom bindings: {route.source}[{binding.index}] {binding.atom!r} "
+                        f"reads input {', '.join(map(repr, binding.undefined_inputs))}, "
+                        "which this project's Input Manager does not define, so it is "
+                        "not lowered (Input would throw ArgumentException at runtime); "
+                        "name one of Unity's default axes instead: "
+                        f"{', '.join(sorted(LEGACY_INPUT_AXES))}")
                 continue
             why = _STATUS_WHY[binding.status]
             if binding.canonical:

@@ -272,6 +272,26 @@ _VALID_ENTITY_SHAPES:     frozenset[str] = frozenset(get_args(EntityShape))
 _VALID_ENTITY_PLACEMENTS: frozenset[str] = frozenset(get_args(EntityPlacement))
 _VALID_ENTITY_ROLES:      frozenset[str] = frozenset(get_args(EntityColorRole))
 
+# World extent every position field is clamped to. Ground (X/Z) and altitude
+# (Y) have separate limits because they bound different things: X/Z is the
+# footprint terrain and packing have to cover, Y is how far a scene can rise or
+# drop. A VerticalCorridor is sized from the brief's altitude figures up to
+# MAX_ALTITUDE_M (src/unity_layout_archetype._CORRIDOR_HEIGHT_MAX reads it from
+# here). With one shared ±2000 clamp, a 4000 m skydive laid out correctly in
+# memory, and reloading its saved schema moved every group above 2000 m onto
+# the aircraft at the clamp.
+MAX_WORLD_XZ:   float = 2000.0
+MAX_ALTITUDE_M: float = 12_000.0
+
+
+def _clamp_xyz(nums: list[float]) -> list[float]:
+    """[x, y, z] clamped to the world extent: X/Z to ±MAX_WORLD_XZ, Y to
+    ±MAX_ALTITUDE_M."""
+    x, y, z = nums[:3]
+    return [max(-MAX_WORLD_XZ, min(MAX_WORLD_XZ, x)),
+            max(-MAX_ALTITUDE_M, min(MAX_ALTITUDE_M, y)),
+            max(-MAX_WORLD_XZ, min(MAX_WORLD_XZ, z))]
+
 
 def _clamp_points(v, cap: int, allow_bank: bool = False) -> list:
     """Shared coercion for point-list fields: ≤ `cap` [x, y, z] float triples,
@@ -290,7 +310,7 @@ def _clamp_points(v, cap: int, allow_bank: bool = False) -> list:
             continue
         while len(nums) < 3:
             nums.append(0.0)
-        point = [max(-2000.0, min(2000.0, n)) for n in nums[:3]]
+        point = _clamp_xyz(nums)
         if allow_bank and len(nums) > 3:
             bank = max(-45.0, min(45.0, nums[3]))
             if bank != 0.0:
@@ -446,15 +466,16 @@ class EntitySpec(BaseModel):
             return [0.0, 0.0]
         while len(nums) < 2:
             nums.append(0.0)
-        return [max(-2000.0, min(2000.0, n)) for n in nums]
+        return [max(-MAX_WORLD_XZ, min(MAX_WORLD_XZ, n)) for n in nums]
 
     @field_validator("elevation", mode="before")
     @classmethod
     def _clamp_elevation(cls, v) -> float:
-        """Clamped to the same world range origin_offset uses, so an authored
-        altitude can't push a group outside anything that has to contain it."""
+        """Clamped to the same altitude range instance positions use, so an
+        authored altitude can't push a group outside anything that has to
+        contain it — and a laid-out altitude survives a JSON round trip."""
         try:
-            return max(-2000.0, min(2000.0, float(v)))
+            return max(-MAX_ALTITUDE_M, min(MAX_ALTITUDE_M, float(v)))
         except (TypeError, ValueError):
             return 0.0
 
@@ -462,7 +483,7 @@ class EntitySpec(BaseModel):
     @classmethod
     def _clamp_group_radius(cls, v) -> float:
         try:
-            return max(0.0, min(2000.0, float(v)))
+            return max(0.0, min(MAX_WORLD_XZ, float(v)))
         except (TypeError, ValueError):
             return 0.0
 

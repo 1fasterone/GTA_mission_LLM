@@ -1,5 +1,5 @@
 """Unity project pipeline commands: create / path / terrain-gen / scene /
-resolve / validate / migrate."""
+resolve / reference-assemblies / validate / migrate."""
 from __future__ import annotations
 
 import json
@@ -570,6 +570,56 @@ def unity_resolve(
                       f"[dim]{version or '(no version)'}[/]")
     else:
         console.print(f"[yellow]No match found for[/] [cyan]{description}[/]")
+
+
+@app.command("unity-reference-assemblies")
+def unity_reference_assemblies(
+    project: str = typer.Argument(..., help="A Unity project the Editor has compiled "
+                                            "(e.g. an e2e-verify copy)"),
+    out:     Optional[str] = typer.Option(None, "--out", "-o",
+                                          help="Destination folder (default: "
+                                               "<unity_output_dir>/_reference_assemblies/"
+                                               "<editor version>)"),
+    config:  str = typer.Option("config.yaml", "--config", "-c"),
+) -> None:
+    """Harvest the package assemblies the authored-code checks bind against.
+
+    Copies every package assembly the project's `Assembly-CSharp` compile
+    references (read from Unity's own response file; Editor-only and
+    project-owned assemblies left out) and writes `harvest.json`. Point
+    `component_api.package_assemblies` in config.yaml at the folder it prints:
+    rule 1 and rule 4 of the authored-fragment screen can then prove errors in
+    files that import UnityEngine.UI, TMPro, Unity.Cinemachine ... instead of
+    recording them as unverified.
+    """
+    from src.unity_reference_profile import ReferenceProfileUnavailable, harvest_package_assemblies
+    if out is None:
+        # The config is read only for the default destination: an explicit
+        # --out needs no config.yaml (it is machine-local and gitignored).
+        cfg = _cfg(config)
+        version_file = Path(project) / "ProjectSettings" / "ProjectVersion.txt"
+        version = "unknown"
+        if version_file.is_file():
+            for line in version_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("m_EditorVersion:"):
+                    version = line.split(":", 1)[1].strip() or version
+        root = Path(_unity_pipe_cfg(cfg).get("unity_output_dir", "output/unity"))
+        out = str(root / "_reference_assemblies" / version)
+    try:
+        record = harvest_package_assemblies(project, out)
+    except ReferenceProfileUnavailable as exc:
+        console.print(f"[red]ABSTAIN[/]  {exc}")
+        raise typer.Exit(1) from exc
+    left = record["left_out"]
+    console.print(f"[green]OK[/]  {len(record['assemblies'])} package assembly(ies) "
+                  f"from {record['source_project']} (Editor {record['editor_version']}) "
+                  f"-> {out}")
+    console.print(f"     left out: {len(left['editor_only'])} Editor-only, "
+                  f"{len(left['project_owned'])} project-owned "
+                  f"({', '.join(left['project_owned']) or 'none'}), "
+                  f"{len(left['not_a_package_source_assembly'])} not compiled from a package")
+    console.print("     config.yaml:  component_api.package_assemblies: "
+                  f"[{Path(out).as_posix()!r}]")
 
 
 @app.command("unity-validate")

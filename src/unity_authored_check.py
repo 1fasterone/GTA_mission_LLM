@@ -14,7 +14,8 @@ schema.  The proposal is judged; applying it stays the caller's decision.
 Unverifiable scope is named, not guessed.  Package namespaces (TMPro,
 UnityEngine.UI, UnityEngine.InputSystem) compile per project and are absent
 from the Editor reference profile unless `component_api.package_assemblies`
-supplies them.  A CS0246/CS0234 inside a file that imports a namespace the
+supplies them (`python main.py unity-reference-assemblies <compiled project>`
+harvests them).  A CS0246/CS0234 inside a file that imports a namespace the
 baseline itself could not resolve is reported as unverified rather than as
 an authoring error the model would be asked to "fix".
 """

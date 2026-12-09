@@ -1,0 +1,3228 @@
+{
+  "project_name": "SkyDiveRingsChallenge",
+  "company_name": "AeroArcade Studios",
+  "description": "An arcade skydiving game where you jump from a transport aircraft, thread through rings in freefall and under parachute, then land on a target.",
+  "game_type": "3D",
+  "platform": "pc",
+  "locomotion": "fly",
+  "locomotion_modes": [],
+  "render_pipeline": "URP",
+  "unity_version": "6000.1",
+  "color_space": "Linear",
+  "visual_style": "realistic",
+  "scenes": [
+    "Main",
+    "MainMenu",
+    "SkyCourse"
+  ],
+  "scene_specs": [
+    {
+      "name": "MainMenu",
+      "description": "Title screen over a slow cloud deck with difficulty selection.",
+      "time_of_day": "day",
+      "fog": true,
+      "fog_color": null,
+      "entities": []
+    },
+    {
+      "name": "SkyCourse",
+      "description": "The full jump sequence: aircraft exit, ring course, clouds, wind, parachute flight, and landing.",
+      "time_of_day": "day",
+      "fog": true,
+      "fog_color": null,
+      "entities": [
+        "Skydiver",
+        "TransportAircraft",
+        "StandardRing",
+        "PrecisionRing",
+        "BoostRing",
+        "ComboRing",
+        "CheckpointRing",
+        "CloudBank",
+        "UpdraftColumn",
+        "LandingTarget",
+        "PlayerWeapon"
+      ]
+    }
+  ],
+  "features": [
+    "input_system",
+    "physics",
+    "audio",
+    "vfx",
+    "cinemachine",
+    "navmesh"
+  ],
+  "packages": [
+    {
+      "description": "Input System package for cross-platform controller and keyboard mapping.",
+      "package_id": "com.unity.inputsystem",
+      "version": "1.11.2"
+    },
+    {
+      "description": "Cinemachine for smooth camera follow and dynamic zooming based on flight state.",
+      "package_id": "com.unity.cinemachine",
+      "version": "3.1.7"
+    },
+    {
+      "description": "VFX Toolkit for particle trails, ring bursts, and contrails.",
+      "package_id": "com.unity.visualeffectgraph",
+      "version": "17.1.0"
+    },
+    {
+      "description": "com.unity.render-pipelines.universal",
+      "package_id": "com.unity.render-pipelines.universal",
+      "version": "17.1.0"
+    },
+    {
+      "description": "com.unity.shadergraph",
+      "package_id": "com.unity.shadergraph",
+      "version": "17.1.0"
+    },
+    {
+      "description": "com.unity.textmeshpro",
+      "package_id": "com.unity.textmeshpro",
+      "version": "3.0.9"
+    },
+    {
+      "description": "com.unity.inputsystem",
+      "package_id": "com.unity.inputsystem",
+      "version": "1.11.2"
+    },
+    {
+      "description": "com.unity.cinemachine",
+      "package_id": "com.unity.cinemachine",
+      "version": "3.1.7"
+    },
+    {
+      "description": "com.unity.ai.navigation",
+      "package_id": "com.unity.ai.navigation",
+      "version": "2.0.6"
+    },
+    {
+      "description": "com.unity.ugui",
+      "package_id": "com.unity.ugui",
+      "version": "2.0.0"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "MaterialPalette",
+      "type": "material_palette",
+      "description": "Runtime SkyDive palette manager — creates and caches materials from palette hex colors",
+      "attach_to": "systems",
+      "extra_usings": [],
+      "extra_fields": [],
+      "awake_extra": "",
+      "update_extra": "",
+      "fixed_update_extra": "",
+      "extra_methods": [],
+      "atoms": []
+    },
+    {
+      "name": "RingCourse",
+      "type": "custom",
+      "description": "Manages ring scoring logic: Standard +100, Precision +300, Boost +200 with speed boost; Combo multiplier up to x5; tracks next ring and accuracy.",
+      "attach_to": "systems",
+      "extra_usings": [
+        "System.Collections.Generic"
+      ],
+      "extra_fields": [
+        {
+          "name": "_comboMultiplier",
+          "type": "float",
+          "default": "1.0f",
+          "header": null,
+          "tooltip": null
+        },
+        {
+          "name": "_nextRingIndex",
+          "type": "int",
+          "default": "-1",
+          "header": null,
+          "tooltip": null
+        },
+        {
+          "name": "_ringPrefabs",
+          "type": "List<GameObject>",
+          "default": "null",
+          "header": "RingCourse",
+          "tooltip": "List of ring gate prefabs to spawn."
+        },
+        {
+          "name": "_currentRingIndex",
+          "type": "int",
+          "default": "-1",
+          "header": "Runtime",
+          "tooltip": "Index of the currently active ring in the list."
+        },
+        {
+          "name": "_scorePopupText",
+          "type": "string",
+          "default": "\"+0\"",
+          "header": "UI",
+          "tooltip": "Current score popup text string."
+        },
+        {
+          "name": "_lastRingTransform",
+          "type": "Transform",
+          "default": "null",
+          "header": "Runtime",
+          "tooltip": "Reference to the last ring passed for combo calculation."
+        }
+      ],
+      "awake_extra": "",
+      "update_extra": "",
+      "fixed_update_extra": "",
+      "extra_methods": [],
+      "atoms": []
+    },
+    {
+      "name": "ParachuteSystem",
+      "type": "custom",
+      "description": "Manages altimeter and canopy: exit at 4000m, alarm at 1000m; enforces speed limit of 6 m/s on touchdown.",
+      "attach_to": "systems",
+      "extra_usings": [
+        "System.Collections.Generic"
+      ],
+      "extra_fields": [
+        {
+          "name": "_deployed",
+          "type": "bool",
+          "default": "false",
+          "header": null,
+          "tooltip": null
+        },
+        {
+          "name": "_altitude",
+          "type": "float",
+          "default": "4000.0f",
+          "header": null,
+          "tooltip": null
+        },
+        {
+          "name": "_pullAltitude",
+          "type": "float",
+          "default": "1000f",
+          "header": "Runtime",
+          "tooltip": "Altitude in meters to trigger the pull alarm."
+        },
+        {
+          "name": "_deployAltitude",
+          "type": "float",
+          "default": "4000f",
+          "header": "Runtime",
+          "tooltip": "Starting altitude for the jump sequence (exit point)."
+        },
+        {
+          "name": "_pullSoundCue",
+          "type": "string",
+          "default": "\"UI/Alarm\"",
+          "header": "Runtime",
+          "tooltip": "Audio cue ID to play when pulling the chute."
+        },
+        {
+          "name": "_failSpeedThreshold",
+          "type": "float",
+          "default": "6f",
+          "header": "Runtime",
+          "tooltip": "Max allowed speed (m/s) upon landing without a canopy or with failed deployment."
+        }
+      ],
+      "awake_extra": "",
+      "update_extra": "if (_altitude > _pullAltitude && !_deployed) { GameContext.Instance.Get<AudioDirectorAudioManager>().Play(_pullSoundCue); }",
+      "fixed_update_extra": "",
+      "extra_methods": [],
+      "atoms": []
+    },
+    {
+      "name": "WindField",
+      "type": "custom",
+      "description": "Applies slow-changing crosswind drift and updraft columns that slow the fall without fighting controls.",
+      "attach_to": "systems",
+      "extra_usings": [
+        "System.Collections.Generic"
+      ],
+      "extra_fields": [
+        {
+          "name": "_currentWindVector",
+          "type": "Vector3",
+          "default": "new Vector3(0, 0, 0)",
+          "header": null,
+          "tooltip": null
+        },
+        {
+          "name": "_windStrength",
+          "type": "float",
+          "default": "0f",
+          "header": "Runtime",
+          "tooltip": "Base strength of the crosswind drift."
+        },
+        {
+          "name": "_updraftStrength",
+          "type": "float",
+          "default": "10f",
+          "header": "Runtime",
+          "tooltip": "Vertical lift force applied by updraft columns."
+        },
+        {
+          "name": "_windChangeRate",
+          "type": "float",
+          "default": "2f",
+          "header": "Runtime",
+          "tooltip": "How fast the wind vector changes direction (smoothness)."
+        }
+      ],
+      "awake_extra": "",
+      "update_extra": "_currentWindVector = Vector3.Lerp(_currentWindVector, UnityEngine.Random.insideUnitSphere.normalized * _windStrength, Time.deltaTime * _windChangeRate);",
+      "fixed_update_extra": "",
+      "extra_methods": [
+        {
+          "signature": "public void ApplyToPlayer(GameObject player)",
+          "body": "if (player == null) return; Rigidbody rb = player.GetComponent<Rigidbody>(); if (rb != null) { rb.AddForce(_currentWindVector * _windStrength, ForceMode.Force); rb.AddForce(Vector3.up * _updraftStrength, ForceMode.Acceleration); }"
+        },
+        {
+          "signature": "public void SetIntensity(float strength)",
+          "body": "_windStrength = strength;"
+        }
+      ],
+      "atoms": []
+    },
+    {
+      "name": "GameManager",
+      "type": "game_manager",
+      "description": "Handles game states (Menu, Freefall, Parachute, Landed, Failed) and difficulty scaling.",
+      "attach_to": "systems",
+      "extra_usings": [],
+      "extra_fields": [],
+      "awake_extra": "",
+      "update_extra": "",
+      "fixed_update_extra": "",
+      "extra_methods": [],
+      "atoms": []
+    },
+    {
+      "name": "MeshBuilder",
+      "type": "mesh_builder",
+      "description": "Singleton procedural mesh factory",
+      "attach_to": "systems",
+      "extra_usings": [],
+      "extra_fields": [],
+      "awake_extra": "",
+      "update_extra": "",
+      "fixed_update_extra": "",
+      "extra_methods": [],
+      "atoms": []
+    }
+  ],
+  "story_beats": [
+    {
+      "id": "green_light",
+      "label": "Green Light",
+      "description": "The jump door opens and the player exits the aircraft above the clouds.",
+      "trigger": "on_start"
+    },
+    {
+      "id": "cloud_break",
+      "label": "Cloud Break",
+      "description": "The diver punches through the cloud layer and the course tightens into sharp turns and steep dives.",
+      "trigger": "on_enter_zone"
+    },
+    {
+      "id": "pull_time",
+      "label": "Pull Time",
+      "description": "The altitude alarm sounds at 1000 m; deploy the parachute and steer for the final rings.",
+      "trigger": "on_timer"
+    },
+    {
+      "id": "touchdown",
+      "label": "Touchdown",
+      "description": "The diver lands on the target and the results screen shows final score, best combo, rings completed, accuracy and rank.",
+      "trigger": "on_enter_zone"
+    }
+  ],
+  "audio_tracks": [
+    {
+      "name": "freefall_wind_rush",
+      "description": "Wind roar over the helmet, louder with speed.",
+      "loop": true,
+      "category": "ambient"
+    },
+    {
+      "name": "ring_chime",
+      "description": "Bright chime as a ring is flown through.",
+      "loop": false,
+      "category": "sfx"
+    },
+    {
+      "name": "combo_rise",
+      "description": "Rising tone as the combo multiplier steps up.",
+      "loop": false,
+      "category": "sfx"
+    },
+    {
+      "name": "parachute_deploy",
+      "description": "Fabric crack as the canopy opens.",
+      "loop": false,
+      "category": "sfx"
+    },
+    {
+      "name": "landing_cheer",
+      "description": "Crowd cheer on a safe landing.",
+      "loop": false,
+      "category": "sfx"
+    },
+    {
+      "name": "dive_theme",
+      "description": "Upbeat arcade theme that intensifies in steep dives.",
+      "loop": true,
+      "category": "music"
+    }
+  ],
+  "procedural_meshes": [
+    {
+      "name": "ValleyFloor",
+      "description": "Terrain generation for the valley floor with mountains, forests, fields and a small town.",
+      "mesh_type": "terrain",
+      "resolution": 64
+    },
+    {
+      "name": "RiverMesh",
+      "description": "Water system winding across the valley floor below the course.",
+      "mesh_type": "water",
+      "resolution": 32
+    }
+  ],
+  "entities": [
+    {
+      "name": "Skydiver",
+      "kind": "player",
+      "count": 1,
+      "shape": "capsule",
+      "placement": "single",
+      "color_role": "primary",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.0,
+      "tag": "Player",
+      "behavior": "",
+      "model_hint": "arcade skydiver jumpsuit helmet",
+      "sketchfab_query": "skydiver character model",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "TransportAircraft",
+      "kind": "vehicle",
+      "count": 1,
+      "shape": "cube",
+      "placement": "single",
+      "color_role": "secondary",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 2.0,
+      "tag": "Vehicle",
+      "behavior": "",
+      "model_hint": "twin prop transport plane",
+      "sketchfab_query": "cargo aircraft model",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "StandardRing",
+      "kind": "collectible",
+      "count": 14,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.0,
+      "tag": "Collectible",
+      "behavior": "",
+      "model_hint": "glowing blue ring gate",
+      "sketchfab_query": "neon ring prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "PrecisionRing",
+      "kind": "collectible",
+      "count": 6,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 0.5,
+      "tag": "Collectible",
+      "behavior": "",
+      "model_hint": "small gold ring gate",
+      "sketchfab_query": "gold hoop prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "BoostRing",
+      "kind": "collectible",
+      "count": 4,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.0,
+      "tag": "Collectible",
+      "behavior": "",
+      "model_hint": "green ring gate speed boost",
+      "sketchfab_query": "energy ring prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "ComboRing",
+      "kind": "collectible",
+      "count": 3,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.0,
+      "tag": "Collectible",
+      "behavior": "",
+      "model_hint": "magenta ring gate combo multiplier",
+      "sketchfab_query": "purple neon ring",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "CheckpointRing",
+      "kind": "collectible",
+      "count": 3,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.5,
+      "tag": "Collectible",
+      "behavior": "",
+      "model_hint": "large orange mandatory checkpoint ring",
+      "sketchfab_query": "orange safety ring",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "CloudBank",
+      "kind": "prop",
+      "count": 8,
+      "shape": "sphere",
+      "placement": "scatter",
+      "color_role": "trim",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 3.0,
+      "tag": "Prop",
+      "behavior": "",
+      "model_hint": "soft white cloud bank",
+      "sketchfab_query": "cloud formation prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "UpdraftColumn",
+      "kind": "prop",
+      "count": 3,
+      "shape": "cylinder",
+      "placement": "scatter",
+      "color_role": "secondary",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 1.0,
+      "tag": "Prop",
+      "behavior": "",
+      "model_hint": "column of rising warm air",
+      "sketchfab_query": "heat haze column prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "LandingTarget",
+      "kind": "prop",
+      "count": 1,
+      "shape": "plane",
+      "placement": "single",
+      "color_role": "primary",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 5.0,
+      "tag": "Prop",
+      "behavior": "",
+      "model_hint": "bullseye landing target field marker",
+      "sketchfab_query": "target reticle prop",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    },
+    {
+      "name": "PlayerWeapon",
+      "kind": "weapon",
+      "count": 1,
+      "shape": "cube",
+      "placement": "single",
+      "color_role": "accent",
+      "spacing": 2.0,
+      "radius": 8.0,
+      "scale": 0.45,
+      "tag": "Untagged",
+      "behavior": "",
+      "model_hint": "rifle weapon",
+      "sketchfab_query": "stylized rifle",
+      "atoms": [],
+      "path_points": [],
+      "path_width": 0.0,
+      "elevation": 0.0,
+      "origin_offset": [
+        0.0,
+        0.0
+      ],
+      "group_radius": 0.0,
+      "instance_positions": [],
+      "instance_yaws": [],
+      "tilt_deg": 0.0
+    }
+  ],
+  "atoms": [
+    {
+      "atom": "ShowHUD",
+      "args": {
+        "duration": 0.0
+      },
+      "label": ""
+    },
+    {
+      "atom": "UpdateObjective",
+      "args": {
+        "text": "Reach the objective",
+        "show_marker": true
+      },
+      "label": ""
+    },
+    {
+      "atom": "BindAction",
+      "args": {
+        "action_name": "MoveX",
+        "event_name": "OnMovex"
+      },
+      "label": ""
+    },
+    {
+      "atom": "BindAction",
+      "args": {
+        "action_name": "MoveY",
+        "event_name": "OnMovey"
+      },
+      "label": ""
+    },
+    {
+      "atom": "BindAction",
+      "args": {
+        "action_name": "Dive",
+        "event_name": "OnDive"
+      },
+      "label": ""
+    },
+    {
+      "atom": "BindAction",
+      "args": {
+        "action_name": "DeployParachute",
+        "event_name": "OnDeployparachute"
+      },
+      "label": ""
+    }
+  ],
+  "capabilities": {
+    "controller": {
+      "movement": true,
+      "jump": false,
+      "sprint": false,
+      "crouch": false,
+      "look_sensitivity": 2.0,
+      "speed": 60.0,
+      "sprint_multiplier": 1.5,
+      "jump_force": 0.01
+    },
+    "physics": {
+      "gravity": true,
+      "collision": "dynamic",
+      "mass": 80.0,
+      "drag": 1.5
+    },
+    "hud": {
+      "show_health": false,
+      "show_ammo": false,
+      "show_objective": true,
+      "show_minimap": false
+    },
+    "input": {
+      "bindings": [
+        {
+          "action": "MoveX",
+          "key": "A",
+          "event": ""
+        },
+        {
+          "action": "MoveY",
+          "key": "S",
+          "event": ""
+        },
+        {
+          "action": "Dive",
+          "key": "ShiftLeft",
+          "event": ""
+        },
+        {
+          "action": "DeployParachute",
+          "key": "Space",
+          "event": ""
+        }
+      ]
+    },
+    "model": null,
+    "animation": null,
+    "dialog": null,
+    "ai": null,
+    "vfx": {
+      "particles": true,
+      "post_processing": false
+    }
+  },
+  "environment": {
+    "time_of_day": "day",
+    "fog": true,
+    "fog_color": "#7FA65A",
+    "sun_intensity": 1.2
+  },
+  "color_palette": {
+    "name": "SkyDive",
+    "primary": "#3FA9F5",
+    "secondary": "#1B2A49",
+    "accent": "#FFB400",
+    "background": "#7FA65A",
+    "trim": "#FFFFFF"
+  },
+  "meta": {
+    "theme": null,
+    "mashup_with": null,
+    "seed": null,
+    "twist_seed": null,
+    "concept": "This project is a third-person 3D arcade flight experience designed for PC, utilizing the URP render pipeline to efficiently handle atmospheric haze and volumetric lighting for deep altitude visuals. The core locomotion relies on physics-based vertical velocity management where the player transitions between high-speed freefall states and precise low-altitude parachute control via input actions mapped to WASD or controller axes. A ChaseCamera system maintains a smooth lock on the Skydiver entity, dynamically adjusting distance based on flight state—tight during rapid dives for agility and widening when under canopy for precision landing. Input handling utilizes the Input System package for consistent cross-platform feel without code dependencies, while physics interactions manage momentum transfer between freefall and parachute states to ensure realistic trajectory carry-over.\n\nThe architecture requires a robust suite of custom managers to handle state transitions between Menu, Freefall, Parachute, and Landed phases via the GameManager script logic. Key functional systems include the RingCourse logic for tracking Standard, Precision, Boost, Combo, and Checkpoint rings with combo multipliers and score popups, alongside the ParachuteSystem enforcing strict altitude limits at 1000 meters and speed thresholds upon touchdown failure checks. Environmental physics are driven by a WindField system that applies crosswind drift and updraft columns to alter trajectory without direct control interference, while the AudioManager handles dynamic wind rush intensity linked to velocity and ring chimes for feedback. The UIManager overlays real-time stats like combo count and altitude status, ensuring the player knows their approach speed relative to the mandatory landing target.\n\nVisually, the build prioritizes URP’s compute shader capabilities for the glowing ring gates and depth fog effects that read from far away over 4000 meters altitude, ensuring performance remains stable during high-speed dives while maintaining realistic lighting standards within Unity 6 (version 6000.1). Recommended tools to support this scope include Cinemachine for complex camera blending and dynamic zooming, Input System for raw axis control mapping, and a VFX Toolkit implementation for particle trails on rings and contrails from the aircraft exit. Procedural geometry is handled via terrain generation for the valley floor with resolution 64 meshes alongside water systems at resolution 32 to define the river winding across the landscape below the course, keeping the scope focused strictly on flight mechanics and navigation without NPC or enemy content.",
+    "user_prompt": "TITLE: SkyDive Rings Challenge\n\nGENRE: Third-person 3D arcade skydiving, ring-course score attack, PC\n\nSTYLE: bright realistic daylight, deep altitude haze over a wide valley, glowing\nring gates with particle trails that read from far away.\n\nLOCOMOTION: fly\n\nGAME TYPE: 3D\n\nPLATFORM: PC\n\nRENDER PIPELINE: URP\n\nUNITY VERSION: 6000.1\n\nCORE PREMISE\nThe player is an arcade skydiver. Each run begins with a jump from a transport\naircraft at 4000 m, above the cloud layer. The player freefalls down a course of\n30 floating ring gates hung through the whole drop, scoring for every ring flown\nthrough, then deploys the parachute and steers onto a landing target on the\nvalley floor. Freefall is fast with quick turns; under the parachute the diver\nis slow and steers precisely, which is the time to line up the last rings and\nthe landing. The landscape below is one large valley: mountains, a river,\nforests, fields and a small town. The pull altitude is 1000 m. Landing without a\nparachute, landing too fast, or missing a mandatory checkpoint ring fails the\njump. There is nothing to fight: the whole game is flight, scoring and precise\nnavigation.\n\nSCENES\n1. MainMenu — title over a slow cloud deck, difficulty choice (Beginner,\n   Intermediate, Expert), Start and Quit.\n2. SkyCourse — the whole jump: aircraft exit, ring course, clouds, wind,\n   parachute flight, landing target and the end-of-run results screen.\n\nENTITIES\n- Skydiver: the player, an arcade skydiver in a bright jumpsuit and helmet\n  (kind: player)\n- TransportAircraft: twin-prop transport plane the player jumps from at 4000 m\n  (kind: vehicle)\n- StandardRing: glowing blue ring gate, 100 points when flown through\n  (kind: collectible), count 14\n- PrecisionRing: small gold ring gate, half the size of a standard ring,\n  300 points (kind: collectible), count 6\n- BoostRing: green ring gate, 200 points and a short speed boost\n  (kind: collectible), count 4\n- ComboRing: magenta ring gate that raises the combo multiplier one step\n  (kind: collectible), count 3\n- CheckpointRing: large orange mandatory checkpoint ring gate; missing one fails\n  the jump (kind: collectible), count 3\n- CloudBank: soft white cloud banks layered between 2500 m and 3200 m, some\n  partly hiding rings (kind: prop), count 8\n- UpdraftColumn: column of rising warm air that slows the fall when flown\n  through (kind: prop), count 3\n- LandingTarget: bullseye landing target in a field on the valley floor, where\n  the jump ends (kind: prop)\n\nMISSIONS\n1. Ring Run — leave the aircraft and thread the ring course down through the\n   clouds.\n   - Fly through all three mandatory checkpoint rings (collect: CheckpointRing x3)\n2. Touchdown — deploy the parachute above 1000 m and land safely.\n   - Land on the landing target (reach: LandingTarget)\n\nNARRATIVE\n1. Green Light — the jump door opens and the player exits the aircraft above\n   the clouds. (on_start)\n2. Cloud Break — the diver punches through the cloud layer and the course\n   tightens into sharp turns and steep dives. (on_enter_zone)\n3. Pull Time — the altitude alarm sounds at 1000 m; deploy the parachute and\n   steer for the final rings. (on_timer)\n4. Touchdown — the diver lands on the target and the results screen shows\n   final score, best combo, rings completed, accuracy and rank. (on_enter_zone)\n\nSCRIPTS\n- SkydiverController (player) freefall flight: WASD or left stick steers the\n  body, mouse or right stick fine-aims, Shift dives faster, Space deploys the\n  parachute; freefall is fast with quick turns, parachute flight is slow with\n  precise steering; momentum carries through turns\n- ChaseCamera (camera) smooth follow behind and slightly above the diver, pulls\n  wider under the parachute\n- RingCourse (custom) ring scoring: Standard +100, Precision +300, Boost +200\n  plus a short speed boost, Combo raises the multiplier; consecutive rings build\n  the combo from x1 to a x5 maximum and a missed ring resets it to x1; tracks\n  the next ring, rings completed, accuracy and best combo; score popup on\n  every pass\n- ParachuteSystem (custom) altimeter and canopy: exit at 4000 m, pull alarm at\n  1000 m, deploy on Space; touching down without a canopy or faster than 6 m/s\n  fails the jump\n- WindField (custom) slow-changing crosswind drift plus updraft columns that\n  slow the fall; wind nudges the trajectory and never fights the controls\n- GameManager (game_manager) states Menu, Freefall, Parachute, Landed, Failed;\n  difficulty Beginner, Intermediate or Expert scales ring size, wind strength\n  and time limit; rank C, B, A, S or S+ from final score and accuracy\n- UIManager (ui_manager) HUD: score and combo multiplier top left, rings\n  remaining and altitude top right, speed and parachute status bottom centre,\n  an arrow toward the next ring at screen centre, time elapsed; results screen\n  after landing\n- AudioManager (audio_manager) wind rush that grows with speed, ring chimes,\n  combo escalation, parachute snap, music that builds during steep dives\n\nAUDIO\n- freefall_wind_rush  ambient  looping  wind roar over the helmet, louder with\n                                        speed\n- ring_chime          sfx      oneshot  bright chime as a ring is flown through\n- combo_rise          sfx      oneshot  rising tone as the combo multiplier\n                                        steps up\n- parachute_deploy    sfx      oneshot  fabric crack as the canopy opens\n- landing_cheer       sfx      oneshot  crowd cheer on a safe landing\n- dive_theme          music    looping  upbeat arcade theme that intensifies in\n                                        steep dives\n\nPROCEDURAL GEOMETRY\n- Valley floor below the course with mountains, forests, fields and a small\n  town  (terrain, resolution 64)\n- River winding across the valley floor  (water, resolution 32)\n\nFEATURES: input_system, physics, audio, vfx\n\nVISUAL STYLE: realistic — bright midday sun, altitude haze, glowing ring outlines\nwith particle trails, contrails and motion blur in fast dives, a burst on every\nring, a celebration burst on landing.\n\nCOLOR PALETTE name \"SkyDive\":\n  primary    #3FA9F5  (open sky blue)\n  secondary  #1B2A49  (high-altitude indigo)\n  accent     #FFB400  (ring glow and HUD highlights)\n  background #7FA65A  (valley fields)\n  trim       #FFFFFF  (clouds, canopy and HUD text)",
+    "fill": "llm",
+    "spatial_facts": [
+      {
+        "value_m": 4000.0,
+        "referent_text": "aircraft at 4000 m, above the cloud layer",
+        "evidence_sentence": "aircraft at 4000 m, above the cloud layer"
+      },
+      {
+        "value_m": 1000.0,
+        "referent_text": "The pull altitude is 1000 m",
+        "evidence_sentence": "The pull altitude is 1000 m"
+      },
+      {
+        "value_m": 4000.0,
+        "referent_text": "plane the player jumps from at 4000 m",
+        "evidence_sentence": "- TransportAircraft: twin-prop transport plane the player jumps from at 4000 m"
+      },
+      {
+        "value_m": 2500.0,
+        "referent_text": "soft white cloud banks layered between 2500 m and 3200 m, some",
+        "evidence_sentence": "- CloudBank: soft white cloud banks layered between 2500 m and 3200 m, some"
+      },
+      {
+        "value_m": 3200.0,
+        "referent_text": "banks layered between 2500 m and 3200 m, some",
+        "evidence_sentence": "- CloudBank: soft white cloud banks layered between 2500 m and 3200 m, some"
+      },
+      {
+        "value_m": 1000.0,
+        "referent_text": "Touchdown — deploy the parachute above 1000 m and land safely",
+        "evidence_sentence": "2. Touchdown — deploy the parachute above 1000 m and land safely"
+      },
+      {
+        "value_m": 1000.0,
+        "referent_text": "— the altitude alarm sounds at 1000 m",
+        "evidence_sentence": "3. Pull Time — the altitude alarm sounds at 1000 m"
+      },
+      {
+        "value_m": 4000.0,
+        "referent_text": "(custom) altimeter and canopy: exit at 4000 m, pull alarm at",
+        "evidence_sentence": "- ParachuteSystem (custom) altimeter and canopy: exit at 4000 m, pull alarm at"
+      },
+      {
+        "value_m": 1000.0,
+        "referent_text": "1000 m, deploy on Space",
+        "evidence_sentence": "1000 m, deploy on Space"
+      }
+    ],
+    "genre": "universal",
+    "physical_projectile_contract": {
+      "motion_profile": "fast_round",
+      "emission_profile": "muzzle",
+      "visual_profile": "bullet",
+      "weapon": {
+        "name": "Projectile Weapon",
+        "damage": 25.0,
+        "fire_rate": 0.15,
+        "magazine_size": 30,
+        "reload_time": 2.0,
+        "shoot_range": 100.0,
+        "delivery": "projectile_3d",
+        "projectile_speed": 60.0,
+        "projectile_use_gravity": false,
+        "projectile_lifetime": 5.0,
+        "projectile_pool_size": 8,
+        "projectile_pool_growth": "fixed"
+      },
+      "view_model": {
+        "name": "PlayerWeapon",
+        "model_hint": "rifle weapon",
+        "scale": 0.45
+      },
+      "firearm_presentation": {
+        "adapter": "firearm_animation",
+        "release_event": "OnFirearmRelease",
+        "trigger_candidates": [
+          "Fire",
+          "Attack",
+          "Shoot"
+        ],
+        "fallback": "generated_recoil_flash",
+        "release_timeout": 0.12,
+        "recoil_distance": 0.06
+      },
+      "version": "slice4-3d-v4",
+      "delivery": "projectile_3d",
+      "presentation": {
+        "resolver_name": "ProjectileVisualFastRound",
+        "model_hint": "bullet projectile round",
+        "resource_path": "",
+        "fallback_name": "ProjectileFallback_FastRound_Capsule",
+        "fallback_primitive": "Capsule",
+        "uniform_scale": 0.08,
+        "local_euler": [
+          90.0,
+          0.0,
+          0.0
+        ],
+        "fallback_color": [
+          1.0,
+          0.58,
+          0.08,
+          1.0
+        ],
+        "physics_radius": 0.04
+      }
+    },
+    "intent_exclusions": [],
+    "intent_resolution": {
+      "format": "intent-resolution/v1",
+      "decisions": {
+        "game_type": "3D",
+        "locomotion": "fly",
+        "genre": "universal",
+        "projectile_contract": {
+          "motion_profile": "fast_round",
+          "emission_profile": "muzzle",
+          "visual_profile": "bullet",
+          "weapon": {
+            "name": "Projectile Weapon",
+            "damage": 25.0,
+            "fire_rate": 0.15,
+            "magazine_size": 30,
+            "reload_time": 2.0,
+            "shoot_range": 100.0,
+            "delivery": "projectile_3d",
+            "projectile_speed": 60.0,
+            "projectile_use_gravity": false,
+            "projectile_lifetime": 5.0,
+            "projectile_pool_size": 8,
+            "projectile_pool_growth": "fixed"
+          },
+          "view_model": {
+            "name": "PlayerWeapon",
+            "model_hint": "rifle weapon",
+            "scale": 0.45
+          },
+          "firearm_presentation": {
+            "adapter": "firearm_animation",
+            "release_event": "OnFirearmRelease",
+            "trigger_candidates": [
+              "Fire",
+              "Attack",
+              "Shoot"
+            ],
+            "fallback": "generated_recoil_flash",
+            "release_timeout": 0.12,
+            "recoil_distance": 0.06
+          },
+          "version": "slice4-3d-v4",
+          "delivery": "projectile_3d",
+          "presentation": {
+            "resolver_name": "ProjectileVisualFastRound",
+            "model_hint": "bullet projectile round",
+            "resource_path": "",
+            "fallback_name": "ProjectileFallback_FastRound_Capsule",
+            "fallback_primitive": "Capsule",
+            "uniform_scale": 0.08,
+            "local_euler": [
+              90.0,
+              0.0,
+              0.0
+            ],
+            "fallback_color": [
+              1.0,
+              0.58,
+              0.08,
+              1.0
+            ],
+            "physics_radius": 0.04
+          }
+        }
+      },
+      "winners": {
+        "game_type": {
+          "field": "game_type",
+          "value": "3D",
+          "source": "keyword_classifier",
+          "confidence": 1.0,
+          "rationale": "matched: third-person"
+        },
+        "locomotion": {
+          "field": "locomotion",
+          "value": "fly",
+          "source": "keyword_classifier",
+          "confidence": 1.0,
+          "rationale": "matched: flight, plane, aircraft"
+        },
+        "genre": {
+          "field": "genre",
+          "value": "universal",
+          "source": "keyword_classifier",
+          "confidence": 0.0,
+          "rationale": "classifier default"
+        },
+        "projectile_contract": {
+          "field": "projectile_contract",
+          "value": {
+            "motion_profile": "fast_round",
+            "emission_profile": "muzzle",
+            "visual_profile": "bullet",
+            "weapon": {
+              "name": "Projectile Weapon",
+              "damage": 25.0,
+              "fire_rate": 0.15,
+              "magazine_size": 30,
+              "reload_time": 2.0,
+              "shoot_range": 100.0,
+              "delivery": "projectile_3d",
+              "projectile_speed": 60.0,
+              "projectile_use_gravity": false,
+              "projectile_lifetime": 5.0,
+              "projectile_pool_size": 8,
+              "projectile_pool_growth": "fixed"
+            },
+            "view_model": {
+              "name": "PlayerWeapon",
+              "model_hint": "rifle weapon",
+              "scale": 0.45
+            },
+            "firearm_presentation": {
+              "adapter": "firearm_animation",
+              "release_event": "OnFirearmRelease",
+              "trigger_candidates": [
+                "Fire",
+                "Attack",
+                "Shoot"
+              ],
+              "fallback": "generated_recoil_flash",
+              "release_timeout": 0.12,
+              "recoil_distance": 0.06
+            },
+            "version": "slice4-3d-v4",
+            "delivery": "projectile_3d",
+            "presentation": {
+              "resolver_name": "ProjectileVisualFastRound",
+              "model_hint": "bullet projectile round",
+              "resource_path": "",
+              "fallback_name": "ProjectileFallback_FastRound_Capsule",
+              "fallback_primitive": "Capsule",
+              "uniform_scale": 0.08,
+              "local_euler": [
+                90.0,
+                0.0,
+                0.0
+              ],
+              "fallback_color": [
+                1.0,
+                0.58,
+                0.08,
+                1.0
+              ],
+              "physics_radius": 0.04
+            }
+          },
+          "source": "projectile_classifier",
+          "confidence": 0.95,
+          "rationale": "explicit physical projectile language for 3D"
+        }
+      },
+      "exclusions": []
+    },
+    "mechanic_registry": {
+      "format": "mechanic-registry/v1",
+      "enabled": [
+        {
+          "name": "fire",
+          "schema_fields": [
+            "entities[kind=weapon]",
+            "meta.genre"
+          ],
+          "runtime": [
+            "Controller"
+          ],
+          "generator": [
+            "MicroComposer"
+          ],
+          "templates": [
+            "controller"
+          ],
+          "validators": [
+            "controller_api"
+          ]
+        },
+        {
+          "name": "projectile",
+          "schema_fields": [
+            "meta.physical_projectile_contract"
+          ],
+          "runtime": [
+            "ProjectileController",
+            "ProjectilePool"
+          ],
+          "generator": [
+            "MicroComposer"
+          ],
+          "templates": [
+            "controller",
+            "projectile_controller",
+            "projectile_pool"
+          ],
+          "validators": [
+            "physical_projectile_contract",
+            "unity_compile"
+          ]
+        }
+      ]
+    },
+    "intent_ledger": {
+      "format": "intent-ledger/v1",
+      "claims": [
+        {
+          "field": "game_type",
+          "value": "3D",
+          "source": "keyword_classifier",
+          "confidence": 1.0,
+          "rationale": "matched: third-person"
+        },
+        {
+          "field": "locomotion",
+          "value": "fly",
+          "source": "keyword_classifier",
+          "confidence": 1.0,
+          "rationale": "matched: flight, plane, aircraft"
+        },
+        {
+          "field": "genre",
+          "value": "universal",
+          "source": "keyword_classifier",
+          "confidence": 0.0,
+          "rationale": "classifier default"
+        },
+        {
+          "field": "game_type",
+          "value": "3D",
+          "source": "schema_llm",
+          "confidence": 0.7,
+          "rationale": "schema fill"
+        },
+        {
+          "field": "locomotion",
+          "value": "fly",
+          "source": "schema_llm",
+          "confidence": 0.7,
+          "rationale": "schema fill"
+        },
+        {
+          "field": "projectile_contract",
+          "value": {
+            "motion_profile": "fast_round",
+            "emission_profile": "muzzle",
+            "visual_profile": "bullet",
+            "weapon": {
+              "name": "Projectile Weapon",
+              "damage": 25.0,
+              "fire_rate": 0.15,
+              "magazine_size": 30,
+              "reload_time": 2.0,
+              "shoot_range": 100.0,
+              "delivery": "projectile_3d",
+              "projectile_speed": 60.0,
+              "projectile_use_gravity": false,
+              "projectile_lifetime": 5.0,
+              "projectile_pool_size": 8,
+              "projectile_pool_growth": "fixed"
+            },
+            "view_model": {
+              "name": "PlayerWeapon",
+              "model_hint": "rifle weapon",
+              "scale": 0.45
+            },
+            "firearm_presentation": {
+              "adapter": "firearm_animation",
+              "release_event": "OnFirearmRelease",
+              "trigger_candidates": [
+                "Fire",
+                "Attack",
+                "Shoot"
+              ],
+              "fallback": "generated_recoil_flash",
+              "release_timeout": 0.12,
+              "recoil_distance": 0.06
+            },
+            "version": "slice4-3d-v4",
+            "delivery": "projectile_3d",
+            "presentation": {
+              "resolver_name": "ProjectileVisualFastRound",
+              "model_hint": "bullet projectile round",
+              "resource_path": "",
+              "fallback_name": "ProjectileFallback_FastRound_Capsule",
+              "fallback_primitive": "Capsule",
+              "uniform_scale": 0.08,
+              "local_euler": [
+                90.0,
+                0.0,
+                0.0
+              ],
+              "fallback_color": [
+                1.0,
+                0.58,
+                0.08,
+                1.0
+              ],
+              "physics_radius": 0.04
+            }
+          },
+          "source": "projectile_classifier",
+          "confidence": 0.95,
+          "rationale": "explicit physical projectile language for 3D"
+        }
+      ],
+      "snapshots": [
+        {
+          "name": "Pre-Step3",
+          "state": {
+            "claims": 3,
+            "exclusions": []
+          }
+        },
+        {
+          "name": "Post-Step3",
+          "state": {
+            "game_type": "3D",
+            "locomotion": "fly",
+            "locomotion_modes": [],
+            "genre": null,
+            "flying_abilities": [],
+            "projectile_contract": null,
+            "entities": [
+              "Skydiver",
+              "TransportAircraft",
+              "StandardRing",
+              "PrecisionRing",
+              "BoostRing",
+              "ComboRing",
+              "CheckpointRing",
+              "CloudBank",
+              "UpdraftColumn",
+              "LandingTarget"
+            ],
+            "scripts": [
+              "SkydiverController",
+              "ChaseCamera",
+              "RingCourse",
+              "ParachuteSystem",
+              "WindField",
+              "GameManager",
+              "UIManager",
+              "AudioManager"
+            ],
+            "features": [
+              "input_system",
+              "physics",
+              "audio",
+              "vfx",
+              "cinemachine",
+              "navmesh"
+            ]
+          }
+        },
+        {
+          "name": "Post-Resolution",
+          "state": {
+            "game_type": "3D",
+            "locomotion": "fly",
+            "locomotion_modes": [],
+            "genre": "universal",
+            "flying_abilities": [],
+            "projectile_contract": {
+              "motion_profile": "fast_round",
+              "emission_profile": "muzzle",
+              "visual_profile": "bullet",
+              "weapon": {
+                "name": "Projectile Weapon",
+                "damage": 25.0,
+                "fire_rate": 0.15,
+                "magazine_size": 30,
+                "reload_time": 2.0,
+                "shoot_range": 100.0,
+                "delivery": "projectile_3d",
+                "projectile_speed": 60.0,
+                "projectile_use_gravity": false,
+                "projectile_lifetime": 5.0,
+                "projectile_pool_size": 8,
+                "projectile_pool_growth": "fixed"
+              },
+              "view_model": {
+                "name": "PlayerWeapon",
+                "model_hint": "rifle weapon",
+                "scale": 0.45
+              },
+              "firearm_presentation": {
+                "adapter": "firearm_animation",
+                "release_event": "OnFirearmRelease",
+                "trigger_candidates": [
+                  "Fire",
+                  "Attack",
+                  "Shoot"
+                ],
+                "fallback": "generated_recoil_flash",
+                "release_timeout": 0.12,
+                "recoil_distance": 0.06
+              },
+              "version": "slice4-3d-v4",
+              "delivery": "projectile_3d",
+              "presentation": {
+                "resolver_name": "ProjectileVisualFastRound",
+                "model_hint": "bullet projectile round",
+                "resource_path": "",
+                "fallback_name": "ProjectileFallback_FastRound_Capsule",
+                "fallback_primitive": "Capsule",
+                "uniform_scale": 0.08,
+                "local_euler": [
+                  90.0,
+                  0.0,
+                  0.0
+                ],
+                "fallback_color": [
+                  1.0,
+                  0.58,
+                  0.08,
+                  1.0
+                ],
+                "physics_radius": 0.04
+              }
+            },
+            "entities": [
+              "Skydiver",
+              "TransportAircraft",
+              "StandardRing",
+              "PrecisionRing",
+              "BoostRing",
+              "ComboRing",
+              "CheckpointRing",
+              "CloudBank",
+              "UpdraftColumn",
+              "LandingTarget",
+              "PlayerWeapon"
+            ],
+            "scripts": [
+              "SkydiverController",
+              "ChaseCamera",
+              "RingCourse",
+              "ParachuteSystem",
+              "WindField",
+              "GameManager",
+              "UIManager",
+              "AudioManager"
+            ],
+            "features": [
+              "input_system",
+              "physics",
+              "audio",
+              "vfx",
+              "cinemachine",
+              "navmesh"
+            ]
+          }
+        },
+        {
+          "name": "Post-Reconciliation",
+          "state": {
+            "game_type": "3D",
+            "locomotion": "fly",
+            "locomotion_modes": [],
+            "genre": "universal",
+            "flying_abilities": [],
+            "projectile_contract": {
+              "motion_profile": "fast_round",
+              "emission_profile": "muzzle",
+              "visual_profile": "bullet",
+              "weapon": {
+                "name": "Projectile Weapon",
+                "damage": 25.0,
+                "fire_rate": 0.15,
+                "magazine_size": 30,
+                "reload_time": 2.0,
+                "shoot_range": 100.0,
+                "delivery": "projectile_3d",
+                "projectile_speed": 60.0,
+                "projectile_use_gravity": false,
+                "projectile_lifetime": 5.0,
+                "projectile_pool_size": 8,
+                "projectile_pool_growth": "fixed"
+              },
+              "view_model": {
+                "name": "PlayerWeapon",
+                "model_hint": "rifle weapon",
+                "scale": 0.45
+              },
+              "firearm_presentation": {
+                "adapter": "firearm_animation",
+                "release_event": "OnFirearmRelease",
+                "trigger_candidates": [
+                  "Fire",
+                  "Attack",
+                  "Shoot"
+                ],
+                "fallback": "generated_recoil_flash",
+                "release_timeout": 0.12,
+                "recoil_distance": 0.06
+              },
+              "version": "slice4-3d-v4",
+              "delivery": "projectile_3d",
+              "presentation": {
+                "resolver_name": "ProjectileVisualFastRound",
+                "model_hint": "bullet projectile round",
+                "resource_path": "",
+                "fallback_name": "ProjectileFallback_FastRound_Capsule",
+                "fallback_primitive": "Capsule",
+                "uniform_scale": 0.08,
+                "local_euler": [
+                  90.0,
+                  0.0,
+                  0.0
+                ],
+                "fallback_color": [
+                  1.0,
+                  0.58,
+                  0.08,
+                  1.0
+                ],
+                "physics_radius": 0.04
+              }
+            },
+            "entities": [
+              "Skydiver",
+              "TransportAircraft",
+              "StandardRing",
+              "PrecisionRing",
+              "BoostRing",
+              "ComboRing",
+              "CheckpointRing",
+              "CloudBank",
+              "UpdraftColumn",
+              "LandingTarget",
+              "PlayerWeapon"
+            ],
+            "scripts": [
+              "MaterialPalette",
+              "SkydiverController",
+              "ChaseCamera",
+              "RingCourse",
+              "ParachuteSystem",
+              "WindField",
+              "GameManager",
+              "UIManager",
+              "AudioManager",
+              "DialogueManager",
+              "MeshBuilder"
+            ],
+            "features": [
+              "input_system",
+              "physics",
+              "audio",
+              "vfx",
+              "cinemachine",
+              "navmesh"
+            ]
+          }
+        },
+        {
+          "name": "Post-Compose",
+          "state": {
+            "game_type": "3D",
+            "locomotion": "fly",
+            "locomotion_modes": [],
+            "genre": "universal",
+            "flying_abilities": [],
+            "projectile_contract": {
+              "motion_profile": "fast_round",
+              "emission_profile": "muzzle",
+              "visual_profile": "bullet",
+              "weapon": {
+                "name": "Projectile Weapon",
+                "damage": 25.0,
+                "fire_rate": 0.15,
+                "magazine_size": 30,
+                "reload_time": 2.0,
+                "shoot_range": 100.0,
+                "delivery": "projectile_3d",
+                "projectile_speed": 60.0,
+                "projectile_use_gravity": false,
+                "projectile_lifetime": 5.0,
+                "projectile_pool_size": 8,
+                "projectile_pool_growth": "fixed"
+              },
+              "view_model": {
+                "name": "PlayerWeapon",
+                "model_hint": "rifle weapon",
+                "scale": 0.45
+              },
+              "firearm_presentation": {
+                "adapter": "firearm_animation",
+                "release_event": "OnFirearmRelease",
+                "trigger_candidates": [
+                  "Fire",
+                  "Attack",
+                  "Shoot"
+                ],
+                "fallback": "generated_recoil_flash",
+                "release_timeout": 0.12,
+                "recoil_distance": 0.06
+              },
+              "version": "slice4-3d-v4",
+              "delivery": "projectile_3d",
+              "presentation": {
+                "resolver_name": "ProjectileVisualFastRound",
+                "model_hint": "bullet projectile round",
+                "resource_path": "",
+                "fallback_name": "ProjectileFallback_FastRound_Capsule",
+                "fallback_primitive": "Capsule",
+                "uniform_scale": 0.08,
+                "local_euler": [
+                  90.0,
+                  0.0,
+                  0.0
+                ],
+                "fallback_color": [
+                  1.0,
+                  0.58,
+                  0.08,
+                  1.0
+                ],
+                "physics_radius": 0.04
+              }
+            },
+            "entities": [
+              "Skydiver",
+              "TransportAircraft",
+              "StandardRing",
+              "PrecisionRing",
+              "BoostRing",
+              "ComboRing",
+              "CheckpointRing",
+              "CloudBank",
+              "UpdraftColumn",
+              "LandingTarget",
+              "PlayerWeapon"
+            ],
+            "scripts": [
+              "MaterialPalette",
+              "RingCourse",
+              "ParachuteSystem",
+              "WindField",
+              "GameManager",
+              "MeshBuilder"
+            ],
+            "features": [
+              "input_system",
+              "physics",
+              "audio",
+              "vfx",
+              "cinemachine",
+              "navmesh"
+            ]
+          }
+        },
+        {
+          "name": "Pre-Generation",
+          "state": {
+            "game_type": "3D",
+            "locomotion": "fly",
+            "locomotion_modes": [],
+            "genre": "universal",
+            "flying_abilities": [],
+            "projectile_contract": {
+              "motion_profile": "fast_round",
+              "emission_profile": "muzzle",
+              "visual_profile": "bullet",
+              "weapon": {
+                "name": "Projectile Weapon",
+                "damage": 25.0,
+                "fire_rate": 0.15,
+                "magazine_size": 30,
+                "reload_time": 2.0,
+                "shoot_range": 100.0,
+                "delivery": "projectile_3d",
+                "projectile_speed": 60.0,
+                "projectile_use_gravity": false,
+                "projectile_lifetime": 5.0,
+                "projectile_pool_size": 8,
+                "projectile_pool_growth": "fixed"
+              },
+              "view_model": {
+                "name": "PlayerWeapon",
+                "model_hint": "rifle weapon",
+                "scale": 0.45
+              },
+              "firearm_presentation": {
+                "adapter": "firearm_animation",
+                "release_event": "OnFirearmRelease",
+                "trigger_candidates": [
+                  "Fire",
+                  "Attack",
+                  "Shoot"
+                ],
+                "fallback": "generated_recoil_flash",
+                "release_timeout": 0.12,
+                "recoil_distance": 0.06
+              },
+              "version": "slice4-3d-v4",
+              "delivery": "projectile_3d",
+              "presentation": {
+                "resolver_name": "ProjectileVisualFastRound",
+                "model_hint": "bullet projectile round",
+                "resource_path": "",
+                "fallback_name": "ProjectileFallback_FastRound_Capsule",
+                "fallback_primitive": "Capsule",
+                "uniform_scale": 0.08,
+                "local_euler": [
+                  90.0,
+                  0.0,
+                  0.0
+                ],
+                "fallback_color": [
+                  1.0,
+                  0.58,
+                  0.08,
+                  1.0
+                ],
+                "physics_radius": 0.04
+              }
+            },
+            "entities": [
+              "Skydiver",
+              "TransportAircraft",
+              "StandardRing",
+              "PrecisionRing",
+              "BoostRing",
+              "ComboRing",
+              "CheckpointRing",
+              "CloudBank",
+              "UpdraftColumn",
+              "LandingTarget",
+              "PlayerWeapon"
+            ],
+            "scripts": [
+              "MaterialPalette",
+              "RingCourse",
+              "ParachuteSystem",
+              "WindField",
+              "GameManager",
+              "MeshBuilder"
+            ],
+            "features": [
+              "input_system",
+              "physics",
+              "audio",
+              "vfx",
+              "cinemachine",
+              "navmesh"
+            ]
+          }
+        }
+      ],
+      "diffs": [
+        {
+          "field": "claims",
+          "before": 3,
+          "after": null,
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "entities",
+          "before": null,
+          "after": [
+            "Skydiver",
+            "TransportAircraft",
+            "StandardRing",
+            "PrecisionRing",
+            "BoostRing",
+            "ComboRing",
+            "CheckpointRing",
+            "CloudBank",
+            "UpdraftColumn",
+            "LandingTarget"
+          ],
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "exclusions",
+          "before": [],
+          "after": null,
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "features",
+          "before": null,
+          "after": [
+            "input_system",
+            "physics",
+            "audio",
+            "vfx",
+            "cinemachine",
+            "navmesh"
+          ],
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "flying_abilities",
+          "before": null,
+          "after": [],
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "game_type",
+          "before": null,
+          "after": "3D",
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "locomotion",
+          "before": null,
+          "after": "fly",
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "locomotion_modes",
+          "before": null,
+          "after": [],
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "scripts",
+          "before": null,
+          "after": [
+            "SkydiverController",
+            "ChaseCamera",
+            "RingCourse",
+            "ParachuteSystem",
+            "WindField",
+            "GameManager",
+            "UIManager",
+            "AudioManager"
+          ],
+          "from": "Pre-Step3",
+          "to": "Post-Step3"
+        },
+        {
+          "field": "entities",
+          "before": [
+            "Skydiver",
+            "TransportAircraft",
+            "StandardRing",
+            "PrecisionRing",
+            "BoostRing",
+            "ComboRing",
+            "CheckpointRing",
+            "CloudBank",
+            "UpdraftColumn",
+            "LandingTarget"
+          ],
+          "after": [
+            "Skydiver",
+            "TransportAircraft",
+            "StandardRing",
+            "PrecisionRing",
+            "BoostRing",
+            "ComboRing",
+            "CheckpointRing",
+            "CloudBank",
+            "UpdraftColumn",
+            "LandingTarget",
+            "PlayerWeapon"
+          ],
+          "from": "Post-Step3",
+          "to": "Post-Resolution"
+        },
+        {
+          "field": "genre",
+          "before": null,
+          "after": "universal",
+          "from": "Post-Step3",
+          "to": "Post-Resolution"
+        },
+        {
+          "field": "projectile_contract",
+          "before": null,
+          "after": {
+            "motion_profile": "fast_round",
+            "emission_profile": "muzzle",
+            "visual_profile": "bullet",
+            "weapon": {
+              "name": "Projectile Weapon",
+              "damage": 25.0,
+              "fire_rate": 0.15,
+              "magazine_size": 30,
+              "reload_time": 2.0,
+              "shoot_range": 100.0,
+              "delivery": "projectile_3d",
+              "projectile_speed": 60.0,
+              "projectile_use_gravity": false,
+              "projectile_lifetime": 5.0,
+              "projectile_pool_size": 8,
+              "projectile_pool_growth": "fixed"
+            },
+            "view_model": {
+              "name": "PlayerWeapon",
+              "model_hint": "rifle weapon",
+              "scale": 0.45
+            },
+            "firearm_presentation": {
+              "adapter": "firearm_animation",
+              "release_event": "OnFirearmRelease",
+              "trigger_candidates": [
+                "Fire",
+                "Attack",
+                "Shoot"
+              ],
+              "fallback": "generated_recoil_flash",
+              "release_timeout": 0.12,
+              "recoil_distance": 0.06
+            },
+            "version": "slice4-3d-v4",
+            "delivery": "projectile_3d",
+            "presentation": {
+              "resolver_name": "ProjectileVisualFastRound",
+              "model_hint": "bullet projectile round",
+              "resource_path": "",
+              "fallback_name": "ProjectileFallback_FastRound_Capsule",
+              "fallback_primitive": "Capsule",
+              "uniform_scale": 0.08,
+              "local_euler": [
+                90.0,
+                0.0,
+                0.0
+              ],
+              "fallback_color": [
+                1.0,
+                0.58,
+                0.08,
+                1.0
+              ],
+              "physics_radius": 0.04
+            }
+          },
+          "from": "Post-Step3",
+          "to": "Post-Resolution"
+        },
+        {
+          "field": "scripts",
+          "before": [
+            "SkydiverController",
+            "ChaseCamera",
+            "RingCourse",
+            "ParachuteSystem",
+            "WindField",
+            "GameManager",
+            "UIManager",
+            "AudioManager"
+          ],
+          "after": [
+            "MaterialPalette",
+            "SkydiverController",
+            "ChaseCamera",
+            "RingCourse",
+            "ParachuteSystem",
+            "WindField",
+            "GameManager",
+            "UIManager",
+            "AudioManager",
+            "DialogueManager",
+            "MeshBuilder"
+          ],
+          "from": "Post-Resolution",
+          "to": "Post-Reconciliation"
+        },
+        {
+          "field": "scripts",
+          "before": [
+            "MaterialPalette",
+            "SkydiverController",
+            "ChaseCamera",
+            "RingCourse",
+            "ParachuteSystem",
+            "WindField",
+            "GameManager",
+            "UIManager",
+            "AudioManager",
+            "DialogueManager",
+            "MeshBuilder"
+          ],
+          "after": [
+            "MaterialPalette",
+            "RingCourse",
+            "ParachuteSystem",
+            "WindField",
+            "GameManager",
+            "MeshBuilder"
+          ],
+          "from": "Post-Reconciliation",
+          "to": "Post-Compose"
+        }
+      ]
+    },
+    "identity_archetypes": {
+      "Skydiver": {
+        "archetype": "medieval_human_worker",
+        "matched_terms": [
+          "skydiver"
+        ],
+        "rule": "morphology_er_suffix",
+        "used_fallback": true,
+        "attributes": {
+          "identity": {
+            "era": "medieval",
+            "culture": "feudal_europe",
+            "species": "human",
+            "class": "working",
+            "profession": "artisan",
+            "faction": "town_workers",
+            "alignment": "neutral"
+          },
+          "visual": {
+            "clothing_style": "apron",
+            "clothing_condition": "worn",
+            "equipment": [
+              "hand_tool"
+            ],
+            "body_traits": [
+              "strong_hands"
+            ],
+            "posture": "upright",
+            "dirt_level": "medium"
+          },
+          "behavioral": {
+            "temperament": "focused",
+            "hostility": "non_hostile",
+            "confidence": "medium",
+            "work_style": "manual",
+            "social_role": "craft_worker"
+          },
+          "environment": {
+            "location_type": "workshop",
+            "weather_adaptation": "mixed",
+            "terrain_adaptation": "town"
+          },
+          "affordances": [
+            "can_work",
+            "can_carry",
+            "can_operate_tools"
+          ]
+        },
+        "attribute_confidence": {
+          "identity": {
+            "era": 0.75,
+            "culture": 0.75,
+            "species": 0.75,
+            "class": 0.75,
+            "profession": 0.75,
+            "faction": 0.75,
+            "alignment": 0.75
+          },
+          "visual": {
+            "clothing_style": 0.75,
+            "clothing_condition": 0.75,
+            "equipment": 0.75,
+            "body_traits": 0.75,
+            "posture": 0.75,
+            "dirt_level": 0.75
+          },
+          "behavioral": {
+            "temperament": 0.75,
+            "hostility": 0.75,
+            "confidence": 0.75,
+            "work_style": 0.75,
+            "social_role": 0.75
+          },
+          "environment": {
+            "location_type": 0.75,
+            "weather_adaptation": 0.75,
+            "terrain_adaptation": 0.75
+          },
+          "affordances": 0.75
+        },
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.75,
+        "confidence_tier": "morphology_match",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "TransportAircraft": {
+        "archetype": "vehicle_aircraft",
+        "matched_terms": [
+          "plane"
+        ],
+        "rule": "noun_map",
+        "used_fallback": false,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 1.0,
+        "confidence_tier": "direct_noun_map",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "StandardRing": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "blue",
+          "collectible",
+          "gate",
+          "glowing",
+          "ring",
+          "standard"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "PrecisionRing": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "collectible",
+          "gate",
+          "gold",
+          "precision",
+          "ring",
+          "small"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "BoostRing": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "boost",
+          "collectible",
+          "gate",
+          "green",
+          "ring",
+          "speed"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "ComboRing": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "collectible",
+          "combo",
+          "gate",
+          "magenta",
+          "multiplier",
+          "ring"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "CheckpointRing": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "checkpoint",
+          "collectible",
+          "large",
+          "mandatory",
+          "orange",
+          "ring"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "CloudBank": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "bank",
+          "cloud",
+          "prop",
+          "soft",
+          "white"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "UpdraftColumn": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "air",
+          "column",
+          "of",
+          "prop",
+          "rising",
+          "updraft",
+          "warm"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      },
+      "LandingTarget": {
+        "archetype": "object_generic",
+        "matched_terms": [
+          "bullseye",
+          "field",
+          "landing",
+          "marker",
+          "prop",
+          "target"
+        ],
+        "rule": "generic_object_kind",
+        "used_fallback": true,
+        "attributes": {},
+        "attribute_confidence": {},
+        "selected_variant": null,
+        "variant_matches": [],
+        "confidence": 0.35,
+        "confidence_tier": "generic_fallback",
+        "attribute_evidence": [],
+        "attribute_conflicts": [],
+        "warnings": []
+      }
+    }
+  },
+  "world_spec": {
+    "biome": "urban",
+    "time_of_day": "day",
+    "weather": "clear",
+    "scale": "medium",
+    "regions": [],
+    "procedural_rules": null,
+    "course": {
+      "zones": [
+        {
+          "start_t": 0.0,
+          "end_t": 0.3,
+          "modifier": "flat",
+          "amplitude": 0.0,
+          "frequency": 1.0,
+          "layer": "",
+          "label": "Aircraft Exit"
+        },
+        {
+          "start_t": 0.2,
+          "end_t": 0.6,
+          "modifier": "ripple",
+          "amplitude": 0.3,
+          "frequency": 2.0,
+          "layer": "",
+          "label": "Freefall Zone"
+        },
+        {
+          "start_t": 0.5,
+          "end_t": 1.0,
+          "modifier": "flat",
+          "amplitude": 0.0,
+          "frequency": 1.0,
+          "layer": "",
+          "label": "Parachute Landing Zone"
+        }
+      ]
+    }
+  },
+  "characters": [
+    {
+      "id": "skydiver_player",
+      "name": "Skydiver",
+      "role": "player",
+      "model_ref": "Skydiver",
+      "animation_set": [],
+      "dialog_graph": null,
+      "npc_brain": null
+    }
+  ],
+  "missions": [
+    {
+      "id": "ring_run_mission",
+      "title": "Ring Run",
+      "description": "Leave the aircraft and thread the ring course down through the clouds.",
+      "objectives": [
+        {
+          "id": "collect_checkpoints",
+          "description": "Fly through all three mandatory checkpoint rings.",
+          "type": "collect",
+          "target_ref": "CheckpointRing",
+          "count": 3,
+          "optional": false
+        }
+      ],
+      "triggers": [],
+      "rewards": {
+        "score": 1000
+      },
+      "story_beat_ref": ""
+    },
+    {
+      "id": "touchdown_mission",
+      "title": "Touchdown",
+      "description": "Deploy the parachute above 1000 m and land safely on the target.",
+      "objectives": [
+        {
+          "id": "reach_target",
+          "description": "Land on the landing target.",
+          "type": "reach",
+          "target_ref": "LandingTarget",
+          "count": 1,
+          "optional": false
+        }
+      ],
+      "triggers": [],
+      "rewards": {
+        "score": 500
+      },
+      "story_beat_ref": ""
+    }
+  ],
+  "audio_specs": [
+    {
+      "id": "freefall_wind",
+      "type": "ambient",
+      "description": "Wind roar over the helmet, louder with speed.",
+      "generation_method": "procedural",
+      "parameters": {
+        "gen_prompt": "low frequency wind noise, rising amplitude with velocity, binaural spatial audio"
+      },
+      "file_ref": "",
+      "loop": true
+    },
+    {
+      "id": "ring_chime_sfx",
+      "type": "sfx",
+      "description": "Bright chime as a ring is flown through.",
+      "generation_method": "sfxr",
+      "parameters": {
+        "gen_prompt": "high pitched metallic chime, short decay"
+      },
+      "file_ref": "",
+      "loop": false
+    },
+    {
+      "id": "parachute_deploy_sfx",
+      "type": "sfx",
+      "description": "Fabric crack as the canopy opens.",
+      "generation_method": "sfxr",
+      "parameters": {
+        "gen_prompt": "heavy fabric snapping sound, loud burst"
+      },
+      "file_ref": "",
+      "loop": false
+    },
+    {
+      "id": "dive_theme_music",
+      "type": "music",
+      "description": "Upbeat arcade theme that intensifies in steep dives.",
+      "generation_method": "stable_audio",
+      "parameters": {
+        "gen_prompt": "upbeat 8-bit arcade synthwave track, fast tempo, rising intensity"
+      },
+      "file_ref": "",
+      "loop": true
+    }
+  ],
+  "materials": [
+    {
+      "id": "mat_skydiver",
+      "name": "SkydiverSuit",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#3FA9F5",
+        "smoothness": 0.2
+      }
+    },
+    {
+      "id": "mat_ring_glow",
+      "name": "RingGlow",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#FFB400",
+        "smoothness": 0.1
+      }
+    },
+    {
+      "id": "mat_cloud",
+      "name": "CloudBank",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#FFFFFF",
+        "smoothness": 0.9
+      }
+    },
+    {
+      "id": "mat_valley_floor",
+      "name": "ValleyGrass",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#7FA65A",
+        "smoothness": 0.3
+      }
+    },
+    {
+      "id": "mat_aircraft_body",
+      "name": "AirframeMetal",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#1B2A49",
+        "smoothness": 0.5
+      }
+    },
+    {
+      "id": "mat_target_bullseye",
+      "name": "TargetBullseye",
+      "shader_model": "Standard",
+      "pbr_maps": null,
+      "generation_method": "procedural",
+      "parameters": {
+        "color": "#FF0000",
+        "smoothness": 0.1
+      }
+    }
+  ],
+  "models": [
+    {
+      "id": "mdl_skydiver",
+      "name": "SkydiverModel",
+      "category": "character",
+      "generation_method": "imported",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_skydiver"
+      ]
+    },
+    {
+      "id": "mdl_aircraft",
+      "name": "TransportAircraftModel",
+      "category": "vehicle",
+      "generation_method": "imported",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_aircraft_body"
+      ]
+    },
+    {
+      "id": "mdl_ring_base",
+      "name": "RingGateModel",
+      "category": "prop",
+      "generation_method": "parametric_base",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_ring_glow"
+      ]
+    },
+    {
+      "id": "mdl_cloud_bank",
+      "name": "CloudBankModel",
+      "category": "environment",
+      "generation_method": "imported",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_cloud"
+      ]
+    },
+    {
+      "id": "mdl_valley_terrain",
+      "name": "ValleyTerrainModel",
+      "category": "environment",
+      "generation_method": "blender_microgen",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_valley_floor"
+      ]
+    },
+    {
+      "id": "mdl_landing_target",
+      "name": "LandingTargetModel",
+      "category": "prop",
+      "generation_method": "imported",
+      "parameters": {},
+      "file_ref": "",
+      "materials": [
+        "mat_target_bullseye"
+      ]
+    }
+  ],
+  "animations": [],
+  "vfx": [
+    {
+      "id": "ring_trail",
+      "name": "RingTrail",
+      "type": "particle",
+      "parameters": {
+        "loop": false,
+        "duration": 2.0,
+        "play_on_start": true,
+        "auto_destroy": true,
+        "scale": 1.0
+      },
+      "file_ref": ""
+    },
+    {
+      "id": "contrail",
+      "name": "AircraftContrail",
+      "type": "particle",
+      "parameters": {
+        "loop": false,
+        "duration": 5.0,
+        "play_on_start": true,
+        "auto_destroy": true,
+        "scale": 1.2
+      },
+      "file_ref": ""
+    },
+    {
+      "id": "landing_burst",
+      "name": "LandingBurst",
+      "type": "particle",
+      "parameters": {
+        "loop": false,
+        "duration": 3.0,
+        "play_on_start": true,
+        "auto_destroy": true,
+        "scale": 1.5
+      },
+      "file_ref": ""
+    },
+    {
+      "id": "altitude_haze",
+      "name": "AltitudeHaze",
+      "type": "volumetric",
+      "parameters": {
+        "loop": true,
+        "duration": 0.0,
+        "play_on_start": false,
+        "auto_destroy": false,
+        "scale": 2.0
+      },
+      "file_ref": ""
+    }
+  ],
+  "shaders": [],
+  "behavior_trees": [],
+  "microgens": [
+    {
+      "kind": "controller",
+      "input": {
+        "extra_usings": [
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_freefallVelocity",
+            "type": "Vector3",
+            "default": "Vector3.zero",
+            "header": "Physics",
+            "tooltip": "Current velocity vector during freefall phase."
+          },
+          {
+            "name": "_parachuteState",
+            "type": "float",
+            "default": "0f",
+            "header": "Physics",
+            "tooltip": "1.0 when parachute is deployed, 0.0 otherwise."
+          },
+          {
+            "name": "_windForce",
+            "type": "Vector3",
+            "default": "Vector3.zero",
+            "header": "Environment",
+            "tooltip": "Current crosswind drift force applied to trajectory."
+          }
+        ],
+        "update_extra": "if (_parachuteState > 0f) _freefallVelocity = Vector3.Lerp(_freefallVelocity, transform.position - (transform.forward * 10f), Time.deltaTime * 5f);",
+        "fixed_update_extra": "_windForce += new Vector3(Random.Range(-0.2f, 0.2f), Random.Range(0f, 0.5f), Random.Range(-0.2f, 0.2f)) * Time.fixedDeltaTime;",
+        "extra_methods": [
+          {
+            "signature": "public void DeployParachute(float targetSpeed)",
+            "body": "_parachuteState = 1f;\nVector3 targetVelocity = transform.forward * targetSpeed;\n_freefallVelocity = Vector3.Lerp(_freefallVelocity, targetVelocity, Time.deltaTime * 2f);"
+          },
+          {
+            "signature": "public void ApplyWindDrift(Vector3 windForce)",
+            "body": "_windForce += windForce;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "camera",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_windDriftStrength",
+            "type": "float",
+            "default": "0f",
+            "header": "Runtime",
+            "tooltip": "Crosswind drift intensity for skydiving physics feel."
+          }
+        ],
+        "update_extra": "if (_target != null && _vel.magnitude > 25f) { float drift = Vector3.Cross(Vector3.up, _vel.normalized).magnitude * Time.deltaTime * _windDriftStrength; Camera.main.transform.Rotate(0f, drift, 0f); }"
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "health",
+      "input": {
+        "extra_usings": [
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_oxygenLevel",
+            "type": "float",
+            "default": "100f",
+            "header": "Runtime",
+            "tooltip": "Current oxygen percentage. Drops over time in freefall, critical below 3000m."
+          },
+          {
+            "name": "_oxygenDepletionRate",
+            "type": "float",
+            "default": "1f",
+            "header": "Runtime",
+            "tooltip": "How fast oxygen is consumed per second in freefall state."
+          }
+        ],
+        "update_extra": "_oxygenLevel -= _oxygenDepletionRate * Time.deltaTime;",
+        "extra_methods": [
+          {
+            "signature": "private void ConsumeOxygen(float duration)",
+            "body": "_oxygenLevel = Mathf.Max(0f, _oxygenLevel - (_oxygenDepletionRate * duration));"
+          },
+          {
+            "signature": "public bool IsOxygenCritical()",
+            "body": "return _oxygenLevel < 25f;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "hud",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_currentAltitude",
+            "type": "float",
+            "default": "0f"
+          },
+          {
+            "name": "_currentSpeed",
+            "type": "Vector3",
+            "default": "new Vector3(0f, 0f, 0f)"
+          },
+          {
+            "name": "_altitudeText",
+            "type": "TMP_Text",
+            "default": "null"
+          },
+          {
+            "name": "_speedText",
+            "type": "TMP_Text",
+            "default": "null"
+          }
+        ],
+        "update_extra": "if (_altitudeText != null) _altitudeText.text = \"ALT: \" + System.Math.Round(_currentAltitude, 1).ToString() + \" m\"; if (_speedText != null) _speedText.text = \"SPD: \" + System.Math.Round(_currentSpeed.magnitude, 1).ToString();"
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "menu",
+      "input": {
+        "extra_usings": [
+          "UnityEngine.UI",
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_pauseAudioSource",
+            "type": "AudioSource",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Audio source to pause/unpause music or SFX when menu is active."
+          },
+          {
+            "name": "_resumeSoundClip",
+            "type": "AudioClip",
+            "default": "\"null\"",
+            "header": "Asset",
+            "tooltip": "The sound clip played when resuming from pause."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnPauseSound()",
+            "body": "if (_pauseAudioSource != null) _pauseAudioSource.Pause();"
+          },
+          {
+            "signature": "private void OnResumeSound()",
+            "body": "if (_resumeSoundClip != null && _pauseAudioSource != null) {_pauseAudioSource.PlayOneShot(_resumeSoundClip);}"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "saveload",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_saveData",
+            "type": "SaveSystemData",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Cached save data to avoid re-reading JSON on every check."
+          },
+          {
+            "name": "_lastSaveTime",
+            "type": "float",
+            "default": "0f",
+            "header": "Runtime",
+            "tooltip": "Timestamp of the last successful save for validation."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnValidateSaveData()",
+            "body": "if (_saveData != null) {\n    // Validate that the saved state matches current game logic requirements\n    // e.g., ensure altitude and score are within expected ranges for a valid save.\n}"
+          },
+          {
+            "signature": "public void SaveGame()",
+            "body": "_lastSaveTime = Time.time;\nOnValidateSaveData();\nSave();"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "physics",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_velocity",
+            "type": "Vector3",
+            "default": "Vector3.zero",
+            "header": "Runtime",
+            "tooltip": "Cached velocity for state checks"
+          },
+          {
+            "name": "_isUnderCanopy",
+            "type": "bool",
+            "default": "false",
+            "header": "Runtime",
+            "tooltip": "True when parachute is deployed and active"
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "public bool IsUnderCanopy",
+            "body": "return _isUnderCanopy;"
+          },
+          {
+            "signature": "private void UpdateVelocity()",
+            "body": "_velocity = velocity;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "interactable",
+      "input": {
+        "extra_usings": [
+          "UnityEngine.Events"
+        ],
+        "extra_fields": [
+          {
+            "name": "_ringCount",
+            "type": "int",
+            "default": "0",
+            "header": "Runtime",
+            "tooltip": "Current rings collected in this run."
+          },
+          {
+            "name": "_scorePopupText",
+            "type": "string",
+            "default": "\"+1\"",
+            "header": "Visual",
+            "tooltip": "Text to display when a ring is collected."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnCollect()",
+            "body": "_ringCount++; OnInteract?.Invoke(); OnPrompt?.Invoke(_scorePopupText);"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "animator",
+      "input": {
+        "extra_usings": [
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_windForce",
+            "type": "Vector3",
+            "default": "Vector3.zero",
+            "header": "Physics",
+            "tooltip": "Current wind drift vector applied to the skydiver's trajectory."
+          },
+          {
+            "name": "_altitudeThreshold",
+            "type": "float",
+            "default": "1000f",
+            "header": "Logic",
+            "tooltip": "Minimum altitude in meters before parachute deployment is enforced."
+          },
+          {
+            "name": "_targetTransform",
+            "type": "GameObject",
+            "default": "null",
+            "header": "UI/Targeting",
+            "tooltip": "Reference to the landing target on the valley floor for alignment checks."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void ApplyWindDrift()",
+            "body": "_windForce = new Vector3(Random.Range(-1f, 1f) * Time.deltaTime * _speed, Random.Range(0f, 2f), Random.Range(-1f, 1f) * Time.deltaTime * _speed);"
+          },
+          {
+            "signature": "public bool IsLandingApproach()",
+            "body": "return _targetTransform != null && _windForce.magnitude < 5f;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "statemachine",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_oxygenLevel",
+            "type": "float",
+            "default": "100f",
+            "header": "Runtime",
+            "tooltip": "Current oxygen percentage (decreases with altitude and velocity)."
+          },
+          {
+            "name": "_altitudeLimit",
+            "type": "float",
+            "default": "4000f",
+            "header": "Configuration",
+            "tooltip": "Maximum safe altitude before emergency oxygen protocols engage."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void HandleOxygenDepletion()",
+            "body": "if (_oxygenLevel <= 0f) {\n    TransitionTo(State.Dead);\n}"
+          },
+          {
+            "signature": "public bool IsHighAltitudeDangerous()",
+            "body": "return _altitudeLimit < 4000f;"
+          }
+        ],
+        "extra_usings": [
+          "UnityEngine"
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "trigger",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_windField",
+            "type": "WindField",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to the global wind field system."
+          },
+          {
+            "name": "_ringCourseSystem",
+            "type": "RingCourse",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to the ring course logic manager."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnTriggerActivate()",
+            "body": "if (_windField != null) _windField.OnZoneEnter();\nif (_ringCourseSystem != null) _ringCourseSystem.OnZoneEnter();"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "lighting",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_windField",
+            "type": "WindField",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to the WindField system for crosswind drift and updrafts."
+          },
+          {
+            "name": "_atmosphereController",
+            "type": "AtmosphereController",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to the AtmosphereController for volumetric haze and sky color management."
+          },
+          {
+            "name": "_skyboxMaterial",
+            "type": "Shader",
+            "default": "\"SkyDive/URP/Skybox\"",
+            "header": "Runtime",
+            "tooltip": "The shader used for the deep altitude haze skybox."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void ApplyEnvironment()",
+            "body": "_atmosphereController = FindObjectOfType<AtmosphereController>();\n_windField = FindObjectOfType<WindField>();\nif (_atmosphereController != null) _atmosphereController.Initialize(_skyboxMaterial);\nif (_windField != null) _windField.Enable();\nEnsureSkybox();"
+          },
+          {
+            "signature": "private void RepairMaterials()",
+            "body": "_key = FindBrightestDirectional();\nif (_key == null) return;\nforeach (var light in _lights)\n{\n    if (light != null && !light.enabled)\n        continue;\n    var renderer = light.GetComponent<Renderer>();\n    if (renderer != null)\n    {\n        var mat = renderer.material;\n        if (mat.HasProperty(\"_Color\"))\n            mat.SetColor(\"_Color\", Color.white);\n    }\n}\nif (_atmosphereController != null) _atmosphereController.RepairBlackMaterials();"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "ai",
+      "input": {
+        "extra_usings": [
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_targetTag",
+            "type": "string",
+            "default": "\"Player\"",
+            "header": "Targeting",
+            "tooltip": "The tag of the skydiver to chase."
+          },
+          {
+            "name": "_hoverHeight",
+            "type": "float",
+            "default": "10f",
+            "header": "Flight Physics",
+            "tooltip": "Altitude offset for hovering behavior when not diving."
+          },
+          {
+            "name": "_bobSpeed",
+            "type": "float",
+            "default": "5f",
+            "header": "Visuals",
+            "tooltip": "Vertical oscillation speed to simulate breathing or engine vibration."
+          }
+        ],
+        "update_extra": "_target = GameObject.FindGameObjectWithTag(_targetTag)?.transform;",
+        "extra_methods": [
+          {
+            "signature": "private void Hover(float height)",
+            "body": "if (height > _hoverHeight) transform.position += Vector3.up * Time.deltaTime;"
+          },
+          {
+            "signature": "public float GetAggression()",
+            "body": "return _aggressionLevel;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "spawner",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_spawnPoint",
+            "type": "Transform",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "The transform to spawn skydivers from."
+          },
+          {
+            "name": "_prefab",
+            "type": "GameObject",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "The skydiver prefab to instantiate."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void ApplyDifficulty()",
+            "body": "_spawnPoint = transform.Find(\"SpawnPoint\"); if (_spawnPoint == null) _spawnPoint = transform; _prefab = Resources.Load<GameObject>(\"Prefabs/Skydiver\");"
+          },
+          {
+            "signature": "public GameObject Spawn()",
+            "body": "if (_spawnPoint != null && _prefab != null) return Instantiate(_prefab, _spawnPoint.position, Quaternion.identity); return null;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "audio",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_windRushIntensity",
+            "type": "float",
+            "default": "0f",
+            "header": "Runtime"
+          }
+        ],
+        "update_extra": "if (_cooldown > 0f) _cooldown -= Time.deltaTime;\nvar player = GameObject.FindGameObjectWithTag(\"Player\");\nif (player != null)\n{\n    var velocity = player.GetComponent<Rigidbody>().velocity;\n    _windRushIntensity = Mathf.Clamp01(velocity.magnitude / 50f);\n    _music.volume = musicVolume * (1f + _windRushIntensity * 0.2f);\n}",
+        "extra_methods": [
+          {
+            "signature": "private void OnAudioFilterRead(float[] data, int channels)",
+            "body": "// Placeholder for future spatial audio effects if needed"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "vfx",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_windField",
+            "type": "WindField",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to the global wind field for drift effects."
+          },
+          {
+            "name": "_audioManager",
+            "type": "AudioManager",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Reference to audio manager for impact sounds."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnImpact(Vector3 position, float intensity)",
+            "body": "if (_windField != null) _windField.AddDriftEffect(position);\nif (_audioManager != null) _audioManager.PlayImpact(intensity);"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "transition",
+      "input": {
+        "extra_usings": [
+          "UnityEngine",
+          "UnityEngine.Audio"
+        ],
+        "extra_fields": [
+          {
+            "name": "_windRushSource",
+            "type": "AudioSource",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Audio source for wind rush intensity feedback linked to velocity."
+          },
+          {
+            "name": "_ringChimeSource",
+            "type": "AudioSource",
+            "default": "null",
+            "header": "Runtime",
+            "tooltip": "Audio source for ring chimes upon successful gate traversal."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void SetupAudio()",
+            "body": "_windRushSource = GetComponent<AudioSource>();\n_ringChimeSource = GetComponent<AudioSource>();"
+          },
+          {
+            "signature": "public void PlayWindRush(float intensity)",
+            "body": "if (_windRushSource != null) _windRushSource.volume = intensity;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "objectives",
+      "input": {
+        "extra_usings": [
+          "UnityEngine.Events"
+        ],
+        "extra_fields": [
+          {
+            "name": "_landingTarget",
+            "type": "GameObject",
+            "default": "null"
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnEnable()",
+            "body": "_landingTarget = GameObject.FindWithTag(\"LandingTarget\");"
+          },
+          {
+            "signature": "public override void OnTriggerEnter(Collider other)",
+            "body": "if (_landingTarget != null && other.CompareTag(\"Player\")) { ReportProgress(\"reach_target\", 1); }"
+          },
+          {
+            "signature": "private void OnObjectiveComplete(string objectiveId, string description)",
+            "body": "base.OnObjectiveComplete?.Invoke(objectiveId, description);"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "waypoint",
+      "input": {
+        "extra_fields": [
+          {
+            "name": "_isLandingTarget",
+            "type": "bool",
+            "default": "false",
+            "header": "Runtime",
+            "tooltip": "Flag indicating if this waypoint is the mandatory landing target."
+          },
+          {
+            "name": "_landingTargetTag",
+            "type": "string",
+            "default": "\"LandingTarget\"",
+            "header": "Config",
+            "tooltip": "The tag name of the mandatory landing target on the valley floor."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private bool IsLandingTarget()",
+            "body": "return _target != null && _target.CompareTag(\"Collectible\") && _targetName == \"LandingTarget\";"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    },
+    {
+      "kind": "rules",
+      "input": {
+        "extra_usings": [
+          "UnityEngine"
+        ],
+        "extra_fields": [
+          {
+            "name": "_ringCount",
+            "type": "int",
+            "default": "0",
+            "header": "Progression",
+            "tooltip": "Number of rings collected in current run."
+          },
+          {
+            "name": "_targetRingIndex",
+            "type": "int",
+            "default": "3",
+            "header": "Targeting",
+            "tooltip": "The index of the final mandatory ring to aim for before parachute deployment."
+          }
+        ],
+        "extra_methods": [
+          {
+            "signature": "private void OnRingCollected()",
+            "body": "_ringCount++;\nif (_ringCount >= _targetRingIndex) {\n    // Optional: Trigger parachute deployment logic or UI update here\n}"
+          },
+          {
+            "signature": "public int GetRingsCollected()",
+            "body": "return _ringCount;"
+          }
+        ]
+      },
+      "output_files": [],
+      "atoms": []
+    }
+  ],
+  "wiring": {
+    "dependencies": [
+      {
+        "source": "trigger",
+        "target": "objectives",
+        "type": "triggers"
+      },
+      {
+        "source": "controller",
+        "target": "physics",
+        "type": "uses"
+      }
+    ]
+  }
+}

@@ -1635,8 +1635,20 @@ _UNITY_MESSAGE_METHODS = frozenset({
     "OnMouseDrag", "OnMouseUpAsButton",
     "OnBecameVisible", "OnBecameInvisible",
     "OnTransformChildrenChanged", "OnTransformParentChanged",
+    "OnControllerColliderHit", "OnJointBreak", "OnJointBreak2D",
+    "OnParticleCollision", "OnParticleTrigger", "OnParticleSystemStopped",
+    "OnAnimatorMove", "OnAnimatorIK",
+    "OnAudioFilterRead",
+    "OnPreCull", "OnPreRender", "OnPostRender", "OnRenderImage",
+    "OnRenderObject", "OnWillRenderObject",
 })
 _OVERRIDE_MODIFIER_RE = re.compile(r"\b(?:override|sealed)\s+")
+
+
+def unity_message_method(name: str) -> bool:
+    """True when `name` is a MonoBehaviour message: the engine calls it by name
+    through reflection, never through a virtual slot."""
+    return name in _UNITY_MESSAGE_METHODS
 
 
 def _strip_illegal_message_override(sig: str, body: str, name: str, *,

@@ -45,6 +45,13 @@ _GENERATED_META_FIELDS = (
     "cover_points",
     "layout_archetype",
     "layout_archetype_decision",
+    # compute_layout's own bookkeeping: which regions it owns, which
+    # elevations it derived (so a relayout never reads them back as authored
+    # intent), and the drop course it laid. Realization output, not meaning:
+    # hashing them would make every layout pass invalidate its own sidecars.
+    "layout_regions",
+    "layout_elevations",
+    "drop_course",
     "spatial_primitive",
     "wiring",
     "entity_model_paths",

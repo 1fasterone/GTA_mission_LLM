@@ -143,6 +143,13 @@ unity_pipeline:
 # and the Input System; without them those namespaces stay unverified.
 component_api:
   unity_editor: C:/Program Files/Unity/Hub/Editor/6000.1.4f1
+  # Package assemblies (UnityEngine.UI, TMPro, Unity.Cinemachine, Input System ...)
+  # harvested from a project the Editor has compiled:
+  #   python main.py unity-reference-assemblies <compiled project>
+  # then list the folder it prints here. Empty keeps every package namespace
+  # unresolved, so the authored-code checks can only record errors in files that
+  # import one as unverified. Re-harvest after changing the Editor version or the
+  # pinned package versions.
   package_assemblies: []
 
 playability:

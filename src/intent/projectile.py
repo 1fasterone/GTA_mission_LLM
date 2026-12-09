@@ -15,11 +15,38 @@ from ..unity_projectile_contract import PHYSICAL_PROJECTILE_CONTRACT_VERSION
 
 
 _HITSCAN_RE = re.compile(r"\bhit[- ]?scan\b", re.IGNORECASE)
+# Words whose only sense in a game brief is something fired.
 _PHYSICAL_RE = re.compile(
-    r"\b(?:projectile|projectiles|bullet|bullets|ballistic|slingshot|"
-    r"slingshotted|slung|arrow|arrows|crossbow|bolt|bolts|rocket|rockets)\b",
+    r"\b(?:projectile|projectiles|bullet|bullets|ballistic|slingshot|crossbow)\b",
     re.IGNORECASE,
 )
+# Words that also name something nothing fires: a HUD arrow toward the next
+# ring, a lightning bolt, a bolt for the exit, a rocket boost or a rocket ship,
+# a bag slung over a shoulder, a car slingshotted out of a slipstream. Each is
+# evidence only when a launch or weapon word stands within
+# _CORROBORATION_WORDS words of it in the same sentence. Live, skydive_rings
+# 2026-12-06: "an arrow toward the next ring" alone armed a skydiver with a
+# rifle and a 30-round projectile weapon in a brief with nothing to fight.
+_AMBIGUOUS_RE = re.compile(
+    r"(?:arrow|arrows|bolt|bolts|rocket|rockets|slung|slingshotted)",
+    re.IGNORECASE,
+)
+_LAUNCH_RE = re.compile(
+    r"(?:fire|fires|fired|firing|shoot|shoots|shooting|shot|shots|launch|launches|"
+    r"launched|launching|launcher|launchers|loose|looses|loosed|loosing|nock|nocks|"
+    r"nocked|bow|bows|longbow|archer|archers|archery|quiver|crossbow|crossbows|"
+    r"weapon|weapons|gun|guns|rifle|rifles|pistol|pistols|blaster|blasters|"
+    r"shotgun|shotguns|sniper|snipers|bazooka|muzzle|cannon|cannons|turret|turrets|"
+    r"ammo|ammunition|volley|volleys|barrage|aim|aims|aiming|"
+    r"fling|flings|flinging|flung|throw|throws|throwing|threw|thrown|toss|tosses|"
+    r"tossing|tossed|lob|lobs|lobbing|lobbed|hurl|hurls|hurling|hurled)",
+    re.IGNORECASE,
+)
+# "arrow keys" is the keyboard, in every brief that says it.
+_ARROW_KEYS_RE = re.compile(r"\barrow[- ]?keys?\b", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?]+(?:\s|$)")
+_WORD_RE = re.compile(r"[A-Za-z]+")
+_CORROBORATION_WORDS = 6
 _THROW_ACTION_RE = re.compile(
     r"\b(?:throw|throws|throwing|threw|toss|tosses|tossing|lob|lobs|lobbing|"
     r"hurl|hurls|hurling)\b",
@@ -119,12 +146,27 @@ _PROJECTILE_PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
+def _corroborated_ambiguous(prompt: str) -> bool:
+    """True when an ambiguous projectile word has a launch or weapon word near it."""
+    text = _ARROW_KEYS_RE.sub(" ", prompt)
+    for sentence in _SENTENCE_END_RE.split(text):
+        words = _WORD_RE.findall(sentence)
+        for i, word in enumerate(words):
+            if not _AMBIGUOUS_RE.fullmatch(word):
+                continue
+            nearby = (words[max(0, i - _CORROBORATION_WORDS):i]
+                      + words[i + 1:i + 1 + _CORROBORATION_WORDS])
+            if any(_LAUNCH_RE.fullmatch(other) for other in nearby):
+                return True
+    return False
+
+
 def _profile_for(prompt: str) -> str | None:
     if _HITSCAN_RE.search(prompt):
         return None
     if _THROW_ACTION_RE.search(prompt) and _THROWN_OBJECT_RE.search(prompt):
         return "thrown_object"
-    if _PHYSICAL_RE.search(prompt):
+    if _PHYSICAL_RE.search(prompt) or _corroborated_ambiguous(prompt):
         return "fast_round"
     return None
 

@@ -2163,6 +2163,13 @@ class UnityProjectGenerator:
         src/unity_model_measure.py for why nothing else is trustworthy here).
         Entities with no measured model are simply absent, and the layout pass
         keeps its primitive approximation for them.
+
+        The footprint is the one the spawner RENDERS: a model with a
+        `fit_size` is bounds-fit by EntitySpawner on its longest axis (> 0
+        scales it to that many metres, < 0 is a shrink-only ceiling — the
+        kind_sizes.json clamp), so the same factor is applied here. Raw import
+        bounds laid a clamped 15 m aircraft out as 15 m and a Sketchfab model
+        fitted down to 4.5 m as whatever size it was authored at.
         """
         cat_path = Path(lookups_dir) / "unity" / "asset_catalog.json"
         try:
@@ -2202,8 +2209,14 @@ class UnityProjectGenerator:
             if not b:
                 continue
             footprint = max(float(b[0]), float(b[2]))   # ground plane only
+            longest = max(float(v) for v in b[:3])
+            fit = float(getattr(model, "fit_size", 0.0) or 0.0)
+            if longest > 0.0001 and fit > 0.0:
+                footprint *= fit / longest
+            elif longest > 0.0001 and fit < 0.0:
+                footprint *= min(1.0, -fit / longest)
             if footprint > 0:
-                out[e.name] = footprint
+                out[e.name] = round(footprint, 4)
         return out
 
     @staticmethod
@@ -2231,10 +2244,28 @@ class UnityProjectGenerator:
 
         from .unity_cover_points import META_KEY, compute_cover_points
         from .unity_layout import compute_layout
+        from .unity_spatial_realization import _authored_entity_names
 
         for e in schema.entities:
             if e.name in footprints and e.placement in ("scatter", "grid", "ring", "line"):
                 e.instance_positions = []
+        # A VerticalCorridor places its groups RELATIVE to each other — the
+        # player beside the exit platform's body, the drop course opening
+        # under the player, scenery clear of the gates — so re-packing only
+        # the measured groups would leave the rest anchored to the primitive
+        # sizes Step 5 guessed. A 27 m aircraft sized as a 1.2 m primitive
+        # kept the player 3.3 m from its pivot, inside the fuselage. The whole
+        # corridor re-lays with the measured footprints; the layout's own
+        # elevation record means nothing it derived is mistaken for authored
+        # intent. Tier A authored groups keep their transforms.
+        meta = schema.meta if isinstance(schema.meta, dict) else {}
+        if meta.get("layout_archetype") == "VerticalCorridor":
+            authored = _authored_entity_names(schema)
+            for e in schema.entities:
+                if (e.name not in authored
+                        and e.placement in ("single", "line", "ring", "grid", "scatter")):
+                    e.instance_positions = []
+                    e.instance_yaws = []
         if spatial_fusion is None:
             compute_layout(schema, footprints)
         else:

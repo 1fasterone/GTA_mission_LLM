@@ -93,6 +93,11 @@ def _points(row: Mapping[str, Any]) -> list[tuple[float, float, float]]:
     return points
 
 
+def _spans_altitudes(row: Mapping[str, Any]) -> bool:
+    """True when a group's realized instances sit at more than one altitude."""
+    return len({round(p[1], 3) for p in _points(row)}) > 1
+
+
 def _measured_footprint(row: Mapping[str, Any]) -> float:
     try:
         return float(row.get("measured_footprint_m") or 0.0)
@@ -262,10 +267,18 @@ def validate_spatial_layout(
                 # BoundedVolume deliberately packs independent altitude bands
                 # in the same XZ envelope. Their 2-D ground footprints may
                 # overlap while their realized world volumes remain separated
-                # vertically; compare groups only on the same layer.
+                # vertically; compare single-altitude groups only on the same
+                # layer. A group that spans many altitudes (a VerticalCorridor
+                # drop course, scenery spread through a band) has no one
+                # layer — its `elevation` is only its first instance's — so
+                # any pair involving one is judged instance by instance in 3-D
+                # below instead of being skipped on that one number.
                 left_y = float(left.get("elevation") or 0.0)
                 right_y = float(right.get("elevation") or 0.0)
-                if not math.isclose(left_y, right_y, abs_tol=1e-6):
+                spans_altitudes = (_spans_altitudes(left)
+                                   or _spans_altitudes(right))
+                if (not spans_altitudes
+                        and not math.isclose(left_y, right_y, abs_tol=1e-6)):
                     continue
                 right_radius = float(right.get("group_radius") or 0.0)
                 if right_radius <= 0.0:
@@ -311,8 +324,10 @@ def validate_spatial_layout(
                                         tuple[float, float, float]]] = None
                 for left_point in left_points:
                     for right_point in right_points:
-                        distance = math.hypot(left_point[0] - right_point[0],
-                                              left_point[2] - right_point[2])
+                        distance = (math.dist(left_point, right_point)
+                                    if spans_altitudes else
+                                    math.hypot(left_point[0] - right_point[0],
+                                               left_point[2] - right_point[2]))
                         if distance + 0.25 < required and (
                                 closest is None or distance < closest[0]):
                             closest = (distance, left_point, right_point)

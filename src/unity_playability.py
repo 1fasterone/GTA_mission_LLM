@@ -52,7 +52,8 @@ from typing import Optional
 
 from .unity_concept_entities import extract_named_entities
 from .unity_concept_fidelity import check_fidelity
-from .unity_layout import _reach_distance, terrain_bounds
+from .unity_layout import (DROP_COURSE_KEY, _reach_distance,
+                           drop_course_violations, terrain_bounds)
 from .unity_reachability import (BLOCKING_KINDS, flood_fill_reachable,
                                  wall_climb_reachable)
 # `is_embodied` lives beside the field it reads (src/unity_schema.py) because
@@ -1345,6 +1346,27 @@ def _check_objective_kinematics(schema: UnitySchema,
             if p[1] - spawn > _DESCENT_TOLERANCE:
                 lost[name] = (f"{p[1] - spawn:.1f} m above the jump point in "
                               "a descent game -- you cannot fall upwards")
+        # The drop course: every gate must be reachable from the one before
+        # it within the glide ratio the layout built it to. Same function and
+        # same recorded inputs the layout's own invariant used, so a course
+        # edited after layout (or a stale bake) is caught here.
+        course = meta.get(DROP_COURSE_KEY)
+        if isinstance(course, dict):
+            names = [str(n) for n in (course.get("groups") or [])]
+            try:
+                glide = float(course.get("glide_ratio") or 0.0)
+            except (TypeError, ValueError):
+                glide = 0.0
+            start = course.get("start")
+            pts = sorted((p for e in schema.entities if e.name in names
+                          for p in _instances(e)), key=lambda p: -p[1])
+            if pts and glide > 0.0:
+                bad = drop_course_violations(
+                    pts, glide, start if isinstance(start, list) else None)
+                if bad:
+                    lost["drop course"] = (
+                        f"{len(bad)} gate(s) out of reach of the one before "
+                        f"at glide {glide:g} -- {bad[0]}")
     # BoundedVolume / unknown archetype: free movement reaches anything inside
     # the bounds, and content_reachable already polices the bounds.
     if lost:

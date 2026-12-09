@@ -1,0 +1,130 @@
+TITLE: SkyDive Rings Challenge
+
+GENRE: Third-person 3D arcade skydiving, ring-course score attack, PC
+
+STYLE: bright realistic daylight, deep altitude haze over a wide valley, glowing
+ring gates with particle trails that read from far away.
+
+LOCOMOTION: fly
+
+GAME TYPE: 3D
+
+PLATFORM: PC
+
+RENDER PIPELINE: URP
+
+UNITY VERSION: 6000.1
+
+CORE PREMISE
+The player is an arcade skydiver. Each run begins with a jump from a transport
+aircraft at 4000 m, above the cloud layer. The player freefalls down a course of
+30 floating ring gates hung through the whole drop, scoring for every ring flown
+through, then deploys the parachute and steers onto a landing target on the
+valley floor. Freefall is fast with quick turns; under the parachute the diver
+is slow and steers precisely, which is the time to line up the last rings and
+the landing. The landscape below is one large valley: mountains, a river,
+forests, fields and a small town. The pull altitude is 1000 m. Landing without a
+parachute, landing too fast, or missing a mandatory checkpoint ring fails the
+jump. There is nothing to fight: the whole game is flight, scoring and precise
+navigation.
+
+SCENES
+1. MainMenu — title over a slow cloud deck, difficulty choice (Beginner,
+   Intermediate, Expert), Start and Quit.
+2. SkyCourse — the whole jump: aircraft exit, ring course, clouds, wind,
+   parachute flight, landing target and the end-of-run results screen.
+
+ENTITIES
+- Skydiver: the player, an arcade skydiver in a bright jumpsuit and helmet
+  (kind: player)
+- TransportAircraft: twin-prop transport plane the player jumps from at 4000 m
+  (kind: vehicle)
+- StandardRing: glowing blue ring gate, 100 points when flown through
+  (kind: collectible), count 14
+- PrecisionRing: small gold ring gate, half the size of a standard ring,
+  300 points (kind: collectible), count 6
+- BoostRing: green ring gate, 200 points and a short speed boost
+  (kind: collectible), count 4
+- ComboRing: magenta ring gate that raises the combo multiplier one step
+  (kind: collectible), count 3
+- CheckpointRing: large orange mandatory checkpoint ring gate; missing one fails
+  the jump (kind: collectible), count 3
+- CloudBank: soft white cloud banks layered between 2500 m and 3200 m, some
+  partly hiding rings (kind: prop), count 8
+- UpdraftColumn: column of rising warm air that slows the fall when flown
+  through (kind: prop), count 3
+- LandingTarget: bullseye landing target in a field on the valley floor, where
+  the jump ends (kind: prop)
+
+MISSIONS
+1. Ring Run — leave the aircraft and thread the ring course down through the
+   clouds.
+   - Fly through all three mandatory checkpoint rings (collect: CheckpointRing x3)
+2. Touchdown — deploy the parachute above 1000 m and land safely.
+   - Land on the landing target (reach: LandingTarget)
+
+NARRATIVE
+1. Green Light — the jump door opens and the player exits the aircraft above
+   the clouds. (on_start)
+2. Cloud Break — the diver punches through the cloud layer and the course
+   tightens into sharp turns and steep dives. (on_enter_zone)
+3. Pull Time — the altitude alarm sounds at 1000 m; deploy the parachute and
+   steer for the final rings. (on_timer)
+4. Touchdown — the diver lands on the target and the results screen shows
+   final score, best combo, rings completed, accuracy and rank. (on_enter_zone)
+
+SCRIPTS
+- SkydiverController (player) freefall flight: WASD or left stick steers the
+  body, mouse or right stick fine-aims, Shift dives faster, Space deploys the
+  parachute; freefall is fast with quick turns, parachute flight is slow with
+  precise steering; momentum carries through turns
+- ChaseCamera (camera) smooth follow behind and slightly above the diver, pulls
+  wider under the parachute
+- RingCourse (custom) ring scoring: Standard +100, Precision +300, Boost +200
+  plus a short speed boost, Combo raises the multiplier; consecutive rings build
+  the combo from x1 to a x5 maximum and a missed ring resets it to x1; tracks
+  the next ring, rings completed, accuracy and best combo; score popup on
+  every pass
+- ParachuteSystem (custom) altimeter and canopy: exit at 4000 m, pull alarm at
+  1000 m, deploy on Space; touching down without a canopy or faster than 6 m/s
+  fails the jump
+- WindField (custom) slow-changing crosswind drift plus updraft columns that
+  slow the fall; wind nudges the trajectory and never fights the controls
+- GameManager (game_manager) states Menu, Freefall, Parachute, Landed, Failed;
+  difficulty Beginner, Intermediate or Expert scales ring size, wind strength
+  and time limit; rank C, B, A, S or S+ from final score and accuracy
+- UIManager (ui_manager) HUD: score and combo multiplier top left, rings
+  remaining and altitude top right, speed and parachute status bottom centre,
+  an arrow toward the next ring at screen centre, time elapsed; results screen
+  after landing
+- AudioManager (audio_manager) wind rush that grows with speed, ring chimes,
+  combo escalation, parachute snap, music that builds during steep dives
+
+AUDIO
+- freefall_wind_rush  ambient  looping  wind roar over the helmet, louder with
+                                        speed
+- ring_chime          sfx      oneshot  bright chime as a ring is flown through
+- combo_rise          sfx      oneshot  rising tone as the combo multiplier
+                                        steps up
+- parachute_deploy    sfx      oneshot  fabric crack as the canopy opens
+- landing_cheer       sfx      oneshot  crowd cheer on a safe landing
+- dive_theme          music    looping  upbeat arcade theme that intensifies in
+                                        steep dives
+
+PROCEDURAL GEOMETRY
+- Valley floor below the course with mountains, forests, fields and a small
+  town  (terrain, resolution 64)
+- River winding across the valley floor  (water, resolution 32)
+
+FEATURES: input_system, physics, audio, vfx
+
+VISUAL STYLE: realistic — bright midday sun, altitude haze, glowing ring outlines
+with particle trails, contrails and motion blur in fast dives, a burst on every
+ring, a celebration burst on landing.
+
+COLOR PALETTE name "SkyDive":
+  primary    #3FA9F5  (open sky blue)
+  secondary  #1B2A49  (high-altitude indigo)
+  accent     #FFB400  (ring glow and HUD highlights)
+  background #7FA65A  (valley fields)
+  trim       #FFFFFF  (clouds, canopy and HUD text)

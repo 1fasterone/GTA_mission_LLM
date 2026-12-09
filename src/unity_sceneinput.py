@@ -66,14 +66,17 @@ from urllib.parse import unquote
 
 from .ident import HashRef, chash, fhash
 from .ident.tags import ASSET
+from .unity_schema import MAX_ALTITUDE_M, MAX_WORLD_XZ
 
 _log = logging.getLogger(__name__)
 
 SCENE_VERSION = 1
 # EntitySpec.instance_positions / count are validator-clamped to this many.
 MAX_INSTANCES = 200
-# EntitySpec position components are clamped to +/- this by the schema.
-MAX_COORD = 2000.0
+# EntitySpec position components are clamped to these by the schema: ground
+# (X/Z) and altitude (Y) separately.
+MAX_COORD = MAX_WORLD_XZ
+MAX_ALTITUDE = MAX_ALTITUDE_M
 MODEL_EXTS = {".fbx", ".glb", ".gltf"}
 SPRITE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga"}
 # The viewer's own auto-correction threshold, mirrored here only to explain
@@ -218,12 +221,14 @@ def _dedupe(name: str, taken: set[str]) -> str:
 
 def to_unity_position(pos) -> list[float]:
     """three.js Y-up right-handed [x, y, z] -> Unity [x, y, -z], clamped to the
-    schema's +/-2000 position range."""
+    schema's position range (X/Z to +/-MAX_COORD, Y to +/-MAX_ALTITUDE)."""
     try:
         x, y, z = (float(pos[0]), float(pos[1]), float(pos[2]))
     except (TypeError, ValueError, IndexError) as exc:
         raise SceneInputError(f"unparseable position {pos!r}") from exc
-    out = [round(max(-MAX_COORD, min(MAX_COORD, v)), 3) for v in (x, y, -z)]
+    limits = (MAX_COORD, MAX_ALTITUDE, MAX_COORD)
+    out = [round(max(-lim, min(lim, v)), 3)
+           for v, lim in zip((x, y, -z), limits)]
     # The z flip turns 0.0 into -0.0, which serializes as "-0" and makes two
     # identical layouts diff. Normalize it away.
     return [v if v else 0.0 for v in out]
