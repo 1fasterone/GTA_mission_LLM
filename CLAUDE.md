@@ -108,11 +108,13 @@ which the melee input also calls, `PrimaryAttack` reaches the
 primary-attack provider's `IPrimaryAttackProvider.TryPrimaryAttack`, which the
 punch input also calls, `SecondaryAttack` reaches the secondary-attack
 provider's `ISecondaryAttackProvider.TrySecondaryAttack`, which the kick input
-also calls, and `Block` reaches the block provider's
-`IBlockProvider.TryBlock(seconds)`, which the held block input also calls;
-the Player's Health reads that guard through `ReadGuard`, which GameContext
-wires. The controller template owns weapon, grenade, melee, punch, kick and
-guard state.
+also calls, `Block` reaches the block provider's
+`IBlockProvider.TryBlock(seconds)`, which the held block input also calls,
+and `Dodge` reaches the dodge provider's `IDodgeProvider.TryDodge`, which the
+dodge input also calls; the Player's Health reads the guard through
+`ReadGuard` and the dodge's i-frames through `ReadInvincible`, which
+GameContext wires. The controller template owns weapon, grenade, melee, punch,
+kick, guard and dodge state.
 
 The support authority is `python -m src.atoms.support_audit --check`, with derived
 `docs/atom_backend_inventory.json` and reviewed legacy debt in

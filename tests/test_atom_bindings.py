@@ -53,9 +53,9 @@ def test_each_dynamic_reference_names_the_lowerer_it_reaches(monkeypatch):
     assert (alias.status, alias.canonical, alias.provider) == ("alias", "Wait", None)
 
     # Shoot (R3), Reload, CycleWeapon, ThrowGrenade, MeleeAttack,
-    # PrimaryAttack, SecondaryAttack and Block (R4) gained lowerers; Dodge is
-    # still registered with none (baselined for S6).
-    assert bind_atom(2, AtomInvocation(atom="Dodge")).status == "descriptive"
+    # PrimaryAttack, SecondaryAttack, Block and Dodge (R4) gained lowerers;
+    # Grab is still registered with none (baselined for S6).
+    assert bind_atom(2, AtomInvocation(atom="Grab")).status == "descriptive"
     assert bind_atom(3, AtomInvocation(atom="InventedThing")).status == "unregistered"
 
     monkeypatch.setitem(ATOM_REGISTRY, "GtaOnlyFixture", AtomDef(

@@ -506,7 +506,7 @@ def test_the_committed_inventories_carry_the_cycle_weapon_route():
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 17
+    assert len(remaining) == 16
 
 
 # ── Roslyn against the real Unity reference assemblies, per variant ───────────

@@ -38,7 +38,7 @@ Reviewed on main `538b4d3` (2026-12-02).
 | Untouched-brief preflight | Done | #291 |
 | S4 typed bindings | Done (R2) | `meta.atom_bindings` v1 (`src/atom_bindings.py`); ownership audit: 4 `connected_and_owned`, 1 `retired`, 1 `missing_provider`, 0 `connected_but_not_attached` |
 | S5 shared firing provider | Done (R3) | `Shoot` lowered through `IFiringProvider.TryFire`; ownership audit: 5 `connected_and_owned`, 1 `retired`, 0 `missing_provider`; support audit at R3: Unity 72 executable / 24 descriptive; Play Mode acceptance passed (see R3) |
-| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). `PrimaryAttack` lowered through a fourth contract, `IPrimaryAttackProvider.TryPrimaryAttack`, in all 12, striking through the melee swing's shared `StrikeAhead` (#328, see "R4 progress: PrimaryAttack"). `SecondaryAttack` lowered through a fifth contract, `ISecondaryAttackProvider.TrySecondaryAttack`, in all 12, on the same `StrikeAhead` (#329, see "R4 progress: SecondaryAttack"). `Block` lowered through a sixth contract, `IBlockProvider.TryBlock`, in all 12, and its guard now reaches the Player's Health (#333, see "R4 progress: Block"). 17 baseline entries still name S6; controller stays in `protected_template_owners`. With Block: support audit Unity 79 executable / 17 descriptive, ownership audit 12 `connected_and_owned` / 1 `retired` |
+| S6 controller migration | In progress (R4) | `Reload` lowered through `IFiringProvider.TryReload` in all 12 firing variants (#307); #309 made `Despawn self` destroy its host and gated `EntityBehavior` by trigger, which finishes Reload's acceptance host and not the slice. `CycleWeapon` lowered through `IFiringProvider.TryCycleWeapon` in all 12 (#323, see "R4 progress: CycleWeapon"). `ThrowGrenade` lowered through a second contract, `IGrenadeProvider.TryThrowGrenade`, in all 12 (#324, see "R4 progress: ThrowGrenade"). `MeleeAttack` lowered through a third contract, `IMeleeProvider.TryMeleeAttack`, in all 12 (#326, see "R4 progress: MeleeAttack"). `PrimaryAttack` lowered through a fourth contract, `IPrimaryAttackProvider.TryPrimaryAttack`, in all 12, striking through the melee swing's shared `StrikeAhead` (#328, see "R4 progress: PrimaryAttack"). `SecondaryAttack` lowered through a fifth contract, `ISecondaryAttackProvider.TrySecondaryAttack`, in all 12, on the same `StrikeAhead` (#329, see "R4 progress: SecondaryAttack"). `Block` lowered through a sixth contract, `IBlockProvider.TryBlock`, in all 12, and its guard now reaches the Player's Health (#333, see "R4 progress: Block"). `Dodge` lowered through a seventh contract, `IDodgeProvider.TryDodge`, in all 12, and its i-frames now reach the Player's Health (#334, see "R4 progress: Dodge"). 16 baseline entries still name S6; controller stays in `protected_template_owners`. With Dodge: support audit Unity 80 executable / 16 descriptive, ownership audit 13 `connected_and_owned` / 1 `retired` |
 | S7-S8 | Not started | Board and rules remain `protected_template_owners` |
 
 Merged since the last review but not mechanics slices, so not in the table:
@@ -79,7 +79,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, `Block` in #333, 17 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Block` took a sixth contract whose guard reaches Health through a GameContext bridge; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, `Block` in #333, `Dodge` in #334, 16 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Block` took a sixth contract whose guard reaches Health through a GameContext bridge; `Dodge` took a seventh whose i-frames reach Health through a second bridge, and `Dash` (which shares its key and fields) stays its own step; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -724,8 +724,97 @@ Evidence (local, this branch):
   Health takes the hit whole).
 
 Not covered: hardware R input in Play Mode (batchmode cannot drive it; the
-`Update -> TryBlock` call is proven structurally). The fighting atoms `Dodge`
-and `Grab` are still baselined for S6.
+`Update -> TryBlock` call is proven structurally). (`Dodge`: see the next
+section.)
+
+### R4 progress: Dodge
+
+#334 (branch `claude/r4-s6-dodge`). The eighth S6 behavior, on a seventh
+contract. `unity:Dodge` left the baseline (16 S6 entries remain). The
+controller stays in `protected_template_owners`.
+
+Before this step, pressing Q started a private `DodgeRoutine()` behind a
+`_dashCooldownTimer` countdown, and the dodge was broken twice over on main
+(`7b95efb`; see Evidence):
+
+1. A dodge-only aircraft did not compile: the routine moved a
+   CharacterController (`_cc`) by move input (`_moveInput`), and the aircraft
+   declares neither (CS0103, four times).
+2. Nothing read the i-frames. The routine set `_isInvincible`, `IsInvincible`
+   had no caller, and Health had no such check, so a dodge refused no hit.
+
+The `Dodge` atom was descriptive: its `force`, `duration`, `cooldown` and
+`i_frames` params went nowhere. The controller's reserved names listed
+`dodgeforce`, `dodgecooldown` and `dodgeiframes`, which nothing declares; the
+serialized fields are `dashForce`, `dashDuration`, `dashCooldown` and
+`dashIFrames`.
+
+| Item | Change |
+| --- | --- |
+| Seventh contract | `IDodgeProvider` (`DodgeProvider.cs.j2`, `src/dodge_provider.py`): `DodgeResult` (Started, Dodging, CoolingDown, NoProvider), `TryDodge()`, the read-only `IsDodging` and `IsInvincible`, and `DodgeProviders.DodgePlayer()` and `DodgeProviders.PlayerDodging()` on the Player resolver. `provider_contracts.CONTRACTS` is now `(FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK, BLOCK, DODGE)`; no consumer changed. |
+| One gate | `Controller.cs.j2` makes `public DodgeResult TryDodge()` the gate. It refuses Dodging, then CoolingDown, stamps the dodge's start, window and i-frames, and is the only caller of `DodgeRoutine()`. The input is `if (dodgeDown) TryDodge();` in both input backends. |
+| Window and i-frames | Three timestamps replace both flags and the countdown: `_lastDodgeTime` (the cooldown), `_dodgeUntil` (the dodge lasts `max(dashDuration, dashIFrames)`, as before) and `_invincibleUntil` (the i-frames last `dashIFrames` from the start; before, they ended with the dodge, but nothing read them). Only the gate writes them, so a stopped routine can never leave the actor invincible. `_isDodging` and `_isInvincible` survive as read-only properties because the Step 3 prompt advertised them: authored reads still compile, a write is CS0200. `DodgeRoutine()` only moves the body for `dashDuration`. |
+| Body | Each variant moves its own body: the 2D variants their `Rigidbody2D`, the aircraft its `Rigidbody` sideways toward its roll input (a new `_rollInput`, set beside `_throttle`, only with dodge), every other variant its CharacterController. This fixes defect 1. |
+| I-frames reach damage | `Health.cs.j2` gains `public System.Func<bool> ReadInvincible`, and `TakeDamage` returns at once while it reads true: before armor, the guard and the invulnerability window, so a refused hit spends nothing. `MicroComposer._emit_context` wires `ReadInvincible` for every Health class on a dodger's target, per object (`GetComponent<IDodgeProvider>()` on the Health's own object), beside Block's `ReadGuard` bridge. A dodger with no Health on its target is a `[compose.dodge]` warning with its remedy. This fixes defect 2. |
+| Lowerer | `_dodge` emits `DodgeProviders.DodgePlayer()` and, only when the result is Started, `WaitWhile(DodgeProviders.PlayerDodging)`, so the route's next step runs once the dodge ends. NoProvider is a logged error with its remedy; Dodging and CoolingDown are logged warnings. |
+| Vocabulary | `Dodge` takes no parameters: `force`, `duration`, `cooldown` and `i_frames` are retired, because the controller's serialized `dashForce`, `dashDuration`, `dashCooldown` and `dashIFrames` own the numbers. A saved arg is named per build in `ignored_args` ("declares no parameters"), never honoured. Its duration is `until_complete`. |
+| Step 3 prompt | Declared prompt change: the controller micro's `SCHEMA_PROMPT` still names `_isDodging` and `_isInvincible`, now marked "read-only: whether a dodge is under way" and "read-only: whether the dodge's i-frames are running". The controller's reserved names gain the real `dash*` fields, `_dashcooldowntimer`, `trydodge`, `dodgeroutine`, the three timestamps, `isdodging`, `isinvincible` and `_rollinput`; Health's gain `readinvincible`. Authored code naming the gate or a timestamp restores the `dodge` ability. |
+| Ownership audit | `unity:AtomDef:Dodge` is `shared_dodge_provider` / `connected_and_owned` by `ControllerPipeline`, through a ninth `_GATE_PROOFS` entry. Its seam requires the gate's cooldown refusal, the input's gate call, the i-frames stamp, the read-only `_isInvincible`, Health's refusal line and the compose bridge, so a Health or compose that stops reading the i-frames loses the seam. |
+
+`Dash` shares the dodge's key and fields but is its own S6 step. A controller
+with `dash` and no `dodge` keeps the pre-R4 dash and implements no contract; a
+controller with both renders only the gate.
+
+Evidence (local, this branch):
+
+- Red, defect 1, on main's templates (`7b95efb`): a dodge-only controller
+  compiled with Roslyn against the real Unity 6000.1.4f1 reference assemblies
+  failed in 1 of 12 variants, the aircraft, with CS0103 `_moveInput` (twice)
+  and `_cc` (twice). The same probe on this branch: 0 of 12 failed, dodge
+  alone or with block. The probe is scratch evidence; the committed suite
+  compiles every variant.
+- Red, defect 2, structural on main: only the dodge and dash routines name
+  `_isInvincible` (they write it), `IsInvincible` has no caller, and
+  `Health.cs.j2` names no invincibility.
+- `tests/test_dodge_provider.py`: 121 tests. Per variant: the gate, the
+  read-only flags, the gate as the only writer of the timestamps and the
+  routine's only caller, each variant's own body move, and the contract in all
+  12 dodge variants; their absence plus the no-implementer warning and
+  contract-only copy in all 5 others; and a Roslyn compile of each dodge-only
+  variant with the lowered `Dodge` (twice, once with a retired arg). Plus the
+  pre-R4 dash without dodge, both input backends, the Health refusal order,
+  the compose bridge (player Health wired, enemy Health not, a blocker or a
+  dasher no bridge, the warning, both bridges for a dodger that blocks),
+  ownership mutations of the input, the cooldown, a writable flag, Health and
+  the bridge, and compiles with block, with all seven contracts, of the
+  contract-only atom, of authored reads (and CS0200 writes) of both flags, and
+  of the dodger, Health and GameContext as composed. The other provider suites
+  now use `Grab` as the still-descriptive example.
+- `tools/run_firing_provider_acceptance.ps1`:
+  `I:\UnityAcceptance\FiringProvider_20261210_011751` compiled every
+  shooter, thrower, melee attacker, puncher, kicker, blocker and the 12
+  dodgers in a real Unity 6000.1.4f1 Editor with 0 C# errors, and Play Mode
+  passed 115 of 115: the earlier 102 plus 12 `DODGE_PROVIDER_VARIANT_PASS`
+  (results=Started,Dodging,CoolingDown moved=1.92 health=80 bystander=90:
+  GameContext wires the Player's Health and no guard, and not a bystander's; a
+  hit lands whole before the dodge; mid-dodge the i-frames refuse hits on this
+  actor only and the gate refuses Dodging; the body moves; after the window a
+  hit lands whole and the cooldown refuses through the gate and the atom, with
+  the warning; after the cooldown the `Feint` entity's lowered atom dodges, its
+  i-frames refuse a hit, and its `Despawn self` runs only once the dodge ends)
+  and `DODGE_PROVIDER_NO_PROVIDER_PASS` (no Player, then a block-only Player,
+  each refuse NoProvider with the error, and its Health takes the hit whole).
+  Block's mid-dodge test now drives a real dodge through `TryDodge()`: the
+  i-frames refuse the hit whole, the gate and the atom refuse Dodging, and the
+  guard returns once the dodge ends.
+
+Not covered: hardware Q input in Play Mode (batchmode cannot drive it; the
+`Update -> TryDodge` call is proven structurally). Known defects, recorded and
+not fixed here: the aircraft also reads Q as yaw-left, so a dodging aircraft
+turns; a controller whose only fighting ability is `dash` never reads Q (the
+fighting input block's condition omits it), and a dash-only aircraft still
+fails CS0103 (both belong to the Dash step); G is both grab and the grenade
+key. The fighting atoms `Dash` and `Grab` are still baselined for S6.
 
 ## Trace answer
 

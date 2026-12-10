@@ -17,6 +17,7 @@ from typing import Any
 
 from ... import (
     block_provider,
+    dodge_provider,
     firing_provider,
     grenade_provider,
     melee_provider,
@@ -612,6 +613,25 @@ def _block(args: dict) -> str:
         "compose a controller with the block ability\");\n"
         "else\n"
         "    Debug.LogWarning(\"[atom.Block] the block provider refused the guard: \" + _block);"
+    )
+
+
+def _dodge(args: dict) -> str:
+    # R4 (S6): Dodge owns no dodge state. It asks the Player's one dodge
+    # provider (IDodgeProvider.TryDodge, src/dodge_provider.py), the same gate
+    # the controller's Q key calls, so the dodge's cooldown, window and
+    # i-frames have one owner. The step lasts as long as the dodge it
+    # started; a refusal started nothing, so it waits for nothing and is
+    # reported by its DodgeResult, never swallowed.
+    return (
+        f"var _dodge = {dodge_provider.DODGE_CALL};\n"
+        "if (_dodge == DodgeResult.Started)\n"
+        f"    yield return new WaitWhile({dodge_provider.DODGING_CALL});\n"
+        "else if (_dodge == DodgeResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.Dodge] no IDodgeProvider on the Player: "
+        "compose a controller with the dodge ability\");\n"
+        "else\n"
+        "    Debug.LogWarning(\"[atom.Dodge] the dodge provider refused the dodge: \" + _dodge);"
     )
 
 
@@ -1373,6 +1393,7 @@ _SNIPPETS: dict[str, Any] = {
     "PrimaryAttack":      _primary_attack,
     "SecondaryAttack":    _secondary_attack,
     "Block":              _block,
+    "Dodge":              _dodge,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

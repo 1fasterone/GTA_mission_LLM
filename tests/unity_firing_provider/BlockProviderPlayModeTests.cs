@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Collections.Generic;
-using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -14,7 +13,8 @@ using UnityEngine.TestTools;
 /// absorbed nothing, and a block-only controller did not compile (CS0103: the
 /// block line read dodge's _isDodging). This test is hand-written; every
 /// runtime class it drives (one Block* blocker per block variant with the
-/// block ability alone; GuardDodger with block and dodge; BlockProvider;
+/// block ability alone; GuardDodger with block and dodge, and the
+/// DodgeProvider it dodges through; BlockProvider;
 /// GuardHealth and the GameContext whose bridge wires it; the RampartBehavior
 /// that hosts the lowered Block atom; one Kick* kicker for the other-contract
 /// refusal) is emitted by tools/generate_firing_provider_acceptance.py from
@@ -32,6 +32,10 @@ public sealed class BlockProviderPlayModeTests
     // GuardHealth: the health schema's 100 HP, no invulnerability window.
     private const float FullHealth = 100f;
     private const float Hit = 10f;
+    // The mid-dodge case's fixed frame time: the dodge's 0.15 s window then
+    // outlasts the frames the refused atom needs, however long a batchmode
+    // frame takes.
+    private const float Frame = 0.02f;
 
     /// <summary>One block-only blocker per variant that implements
     /// IBlockProvider. The Python suite (tests/test_block_provider.py) pins
@@ -55,6 +59,7 @@ public sealed class BlockProviderPlayModeTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        Time.captureDeltaTime = 0f;
         foreach (GameObject instance in _spawned)
             if (instance != null) Object.Destroy(instance);
         _spawned.Clear();
@@ -144,6 +149,7 @@ public sealed class BlockProviderPlayModeTests
             blockerClass + " implements IPrimaryAttackProvider.");
         Assert.IsFalse(blocker is ISecondaryAttackProvider,
             blockerClass + " implements ISecondaryAttackProvider.");
+        Assert.IsFalse(blocker is IDodgeProvider, blockerClass + " implements IDodgeProvider.");
 
         GuardHealth health = blocker.gameObject.AddComponent<GuardHealth>();
         GuardHealth bystander = SpawnBystander();
@@ -219,33 +225,39 @@ public sealed class BlockProviderPlayModeTests
     public IEnumerator TheGuardStaysDownMidDodge()
     {
         int startFrame = Time.frameCount;
+        Time.captureDeltaTime = Frame;
         MonoBehaviour dodger = SpawnPlayer("GuardDodger");
         IBlockProvider provider = BlockProviders.ForPlayer();
         Assert.AreSame(dodger, provider, "The Player's block provider is not the GuardDodger.");
+        IDodgeProvider dodge = DodgeProviders.ForPlayer();
+        Assert.AreSame(dodger, dodge, "The Player's dodge provider is not the GuardDodger.");
         GuardHealth health = dodger.gameObject.AddComponent<GuardHealth>();
         SpawnContext();
         yield return null;
-        FieldInfo dodging = dodger.GetType().GetField(
-            "_isDodging", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.IsNotNull(dodging, "GuardDodger tracks no _isDodging.");
 
-        // Raised before a dodge, the guard drops for the dodge and a hit lands
-        // whole; it is back when the dodge ends.
+        // Raised before a dodge, the guard drops for the dodge, started
+        // through the dodge gate the Q key calls. The dodge's i-frames, not
+        // the guard, decide a hit now: it is refused whole.
         Assert.AreEqual(BlockResult.Raised, provider.TryBlock(5f));
-        dodging.SetValue(dodger, true);
+        Assert.AreEqual(DodgeResult.Started, dodge.TryDodge());
         Assert.AreEqual(0f, provider.GuardFraction, "The guard stayed up mid-dodge.");
         health.TakeDamage(Hit);
-        AssertHealth(health, FullHealth - Hit, "A hit mid-dodge was absorbed by the guard.");
+        AssertHealth(health, FullHealth, "A hit landed mid-dodge.");
 
         // Asked mid-dodge, the gate and the atom are refused out loud.
         Assert.AreEqual(BlockResult.Dodging, provider.TryBlock(1f));
         LogAssert.Expect(LogType.Warning, RefusalPrefix + BlockResult.Dodging);
         yield return RunRefusedBlockAtom();
+        Assert.IsTrue(dodge.IsDodging, "The dodge ended before the refused atom ran.");
 
-        dodging.SetValue(dodger, false);
+        // It is back when the dodge ends.
+        float deadline = Time.time + 5f;
+        while (dodge.IsDodging && Time.time < deadline)
+            yield return null;
+        Assert.IsFalse(dodge.IsDodging, "The dodge never ended.");
         Assert.AreEqual(Guard, provider.GuardFraction, 0.0001f, "The guard did not come back after the dodge.");
         health.TakeDamage(Hit);
-        AssertHealth(health, FullHealth - Hit - Hit * (1f - Guard),
+        AssertHealth(health, FullHealth - Hit * (1f - Guard),
             "The guard after the dodge absorbed nothing.");
 
         Assert.Greater(Time.frameCount, startFrame, "Play Mode frames did not advance.");

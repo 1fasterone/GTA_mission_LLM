@@ -137,6 +137,18 @@ fails validation too: every representative route has a provider.
   `ReadGuard`, and `MicroComposer` to wire `ReadGuard` to the `IBlockProvider`
   on the Health's own object. A guard that no longer reaches damage loses the
   seam.
+- Unity `Dodge` lowers to `DodgeProviders.DodgePlayer()`, which calls
+  `IDodgeProvider.TryDodge()` on the Player: the same gate the controller's
+  `Update` dodge (Q) input calls (R4, S6). It is the route on the seventh
+  contract, so its mode is `shared_dodge_provider` and its owner is read from
+  the template classes that implement `IDodgeProvider`. Same helper, same owner
+  (`ControllerPipeline`). The seam requires the input to call the gate, the
+  gate to refuse CoolingDown itself and stamp the i-frames, `DodgeRoutine()` to
+  be reached from exactly one call site inside `TryDodge()`, `_isInvincible` to
+  be a read-only view of the i-frames, the Health template to refuse a hit
+  while `ReadInvincible` reads true, and `MicroComposer` to wire
+  `ReadInvincible` to the `IDodgeProvider` on the Health's own object. I-frames
+  that no longer reach damage lose the seam.
 - Each atom is proven separately, so breaking one route leaves the others
   owned.
 

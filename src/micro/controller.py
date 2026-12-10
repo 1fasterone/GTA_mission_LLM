@@ -508,7 +508,8 @@ C# RULES for extra_* bodies:
   Reference baseline fields directly: moveSpeed, sprintSpeed, jumpForce, _grounded,
   _rb (2D/vehicle/aircraft), _cc (3D person), _velocity (3D person).
   For shooting: _currentAmmo, _isReloading, _lastFireTime, _isAiming, _weaponIndex, _grenadesLeft.
-  For fighting: _isDodging, _isInvincible,
+  For fighting: _isDodging (read-only: whether a dodge is under way),
+  _isInvincible (read-only: whether the dodge's i-frames are running),
   _isBlocking (read-only: whether the guard is up),
   _primaryCooldown (read-only: seconds until the next punch is accepted),
   _secondaryCooldown (read-only: seconds until the next kick is accepted).
@@ -753,6 +754,10 @@ class ControllerPipeline(UnityMicroPipeline):
         "secondarystrike", "_isblocking", "_blockuntil", "_lastblockframe", "tryblock",
         "raiseguard", "guardfraction",
         "_isdodging", "_isinvincible", "_dodgecooldown", "_grabcooldown",
+        # the dodge's serialized fields, its gate and its state (R4, S6)
+        "dashforce", "dashduration", "dashcooldown", "dashiframes", "_dashcooldowntimer",
+        "trydodge", "dodgeroutine", "_lastdodgetime", "_dodgeuntil", "_invincibleuntil",
+        "isdodging", "isinvincible", "_rollinput",
         "throwdamage", "throwrange", "throwforce", "throwcooldown",
         "_throwcooldown", "_carriedobject", "_facing",
         # interaction
@@ -841,7 +846,8 @@ class ControllerPipeline(UnityMicroPipeline):
                                  "_lastsecondarytime"),
             "block":           ("_isblocking", "tryblock", "_blockuntil", "_lastblockframe",
                                 "guardfraction"),
-            "dodge":           ("dodgeroutine", "_isdodging", "_isinvincible"),
+            "dodge":           ("dodgeroutine", "_isdodging", "_isinvincible", "trydodge",
+                                "_lastdodgetime", "_dodgeuntil", "_invincibleuntil"),
         }
         _authored_blob = "\n".join([
             schema.awake_extra or "", schema.update_extra or "", schema.fixed_update_extra or "",
@@ -1066,7 +1072,8 @@ class ControllerPipeline(UnityMicroPipeline):
             # through (IFiringProvider: Shoot, Reload, CycleWeapon;
             # IGrenadeProvider: ThrowGrenade; IMeleeProvider: MeleeAttack;
             # IPrimaryAttackProvider: PrimaryAttack;
-            # ISecondaryAttackProvider: SecondaryAttack; IBlockProvider: Block).
+            # ISecondaryAttackProvider: SecondaryAttack; IBlockProvider: Block;
+            # IDodgeProvider: Dodge).
             # The generator emits a contract-only copy instead when such an
             # atom is lowered and no composed controller provides it.
             (scripts_dir / contract.script).write_text(
