@@ -2414,28 +2414,47 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         Vector2 dir2 = new Vector2(_moveInput.x, 0f);
         if (dir2.sqrMagnitude < 0.01f) dir2 = new Vector2({{ "_facing" if variant == "2d_fighting" else "1f" }}, 0f);
         dir2.Normalize();
+        // A Rigidbody2D moves on the physics step: one MovePosition per step,
+        // each a step's worth, so the dodge covers the same ground at any
+        // frame rate (calls between two steps would keep only the last).
+        var step = new WaitForFixedUpdate();
+        float elapsed = 0f;
+        while (elapsed < dashDuration)
+        {
+            if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * Time.fixedDeltaTime);
+            yield return step;
+            elapsed += Time.fixedDeltaTime;
+        }
 {% elif variant == "aircraft" %}
         // An aircraft has no move input: it jinks sideways, toward the side
         // its roll input leans (right when level).
         Vector3 dir = _rollInput < 0f ? -transform.right : transform.right;
+        // Its body is dynamic, so the jink is a velocity, not a move: held
+        // along dir on every physics step, so the solver carries the body
+        // (and its collisions) dashForce m/s at any frame rate, then taken
+        // back off, leaving the speed along dir what it was before.
+        var step = new WaitForFixedUpdate();
+        float before = _rb != null ? Vector3.Dot(_rb.linearVelocity, dir) : 0f;
+        float elapsed = 0f;
+        while (elapsed < dashDuration)
+        {
+            if (_rb != null) _rb.linearVelocity += dir * (dashForce - Vector3.Dot(_rb.linearVelocity, dir));
+            yield return step;
+            elapsed += Time.fixedDeltaTime;
+        }
+        if (_rb != null) _rb.linearVelocity += dir * (before - Vector3.Dot(_rb.linearVelocity, dir));
 {% else %}
         Vector3 dir = (transform.right * _moveInput.x + transform.forward * _moveInput.y);
         if (dir.sqrMagnitude < 0.01f) dir = -transform.forward;
         dir.Normalize();
-{% endif %}
         float elapsed = 0f;
         while (elapsed < dashDuration)
         {
-{% if variant.startswith("2d_") %}
-            if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * Time.deltaTime);
-{% elif variant == "aircraft" %}
-            if (_rb != null) _rb.MovePosition(_rb.position + dir * dashForce * Time.deltaTime);
-{% else %}
             if (_cc != null) _cc.Move(dir * dashForce * Time.deltaTime);
-{% endif %}
             elapsed += Time.deltaTime;
             yield return null;
         }
+{% endif %}
     }
 {% elif "dash" in s.abilities %}
     private IEnumerator DashRoutine()

@@ -862,7 +862,7 @@ flowchart LR
 | --- | --- | --- |
 | Contract | `DodgeProvider.cs.j2`; `src/dodge_provider.py` | `DodgeResult` (Started, Dodging, CoolingDown, NoProvider), `IDodgeProvider.TryDodge()`, the read-only `IsDodging` and `IsInvincible`, `DodgeProviders.DodgePlayer()` and `DodgeProviders.PlayerDodging()` on the Player resolver |
 | Registry | `src/provider_contracts.py` | `CONTRACTS = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK, BLOCK, DODGE)`, mode `shared_dodge_provider`. No consumer changed |
-| Implementer | `Controller.cs.j2` with the `dodge` ability (`provides_contract`) | `TryDodge()` refuses Dodging, then CoolingDown, and is the only writer of `_lastDodgeTime`, `_dodgeUntil` (start + `max(dashDuration, dashIFrames)`) and `_invincibleUntil` (start + `dashIFrames`) and the only caller of `DodgeRoutine()`. `_isDodging` and `_isInvincible` are read-only views of the timestamps, so a stopped routine never leaves the actor invincible. The routine only moves the body: a `Rigidbody2D` in 2D, the aircraft's `Rigidbody` sideways toward its roll input, a CharacterController elsewhere |
+| Implementer | `Controller.cs.j2` with the `dodge` ability (`provides_contract`) | `TryDodge()` refuses Dodging, then CoolingDown, and is the only writer of `_lastDodgeTime`, `_dodgeUntil` (start + `max(dashDuration, dashIFrames)`) and `_invincibleUntil` (start + `dashIFrames`) and the only caller of `DodgeRoutine()`. `_isDodging` and `_isInvincible` are read-only views of the timestamps, so a stopped routine never leaves the actor invincible. The routine only moves the body: a `Rigidbody2D` in 2D by one `MovePosition` per physics step, the aircraft's dynamic `Rigidbody` by a sideways velocity toward its roll input, held on each physics step and then taken back off, a CharacterController elsewhere, per frame |
 | Dodge input | `Update`: `if (dodgeDown) TryDodge();` | Both input backends read Q |
 | I-frames on damage | `Health.cs.j2`: `ReadInvincible`; `MicroComposer._emit_context` | `TakeDamage` returns first while `ReadInvincible()` is true, before armor, the guard and the invulnerability window, so a refused hit spends nothing. GameContext points each Health on a dodger's target at the `IDodgeProvider` on its own object; a dodger with no Health there is a `[compose.dodge]` warning |
 | Lowerer | `src/atoms/backends/unity.py:_dodge` | Emits `DodgeProviders.DodgePlayer()`, then `WaitWhile(DodgeProviders.PlayerDodging)` only when Started; `NoProvider` is a logged error with its remedy, Dodging and CoolingDown logged warnings |
@@ -896,10 +896,16 @@ Decisions:
 - **The flags stay readable.** The Step 3 prompt names `_isDodging` and
   `_isInvincible`, so saved schemas may read them; reads compile, a write is
   CS0200. The prompt now says read-only (a prompt change, declared).
+- **A Rigidbody dodges on the physics step.** Moved once per rendered frame, a
+  Rigidbody keeps only the last `MovePosition` before each physics step, so
+  above the physics rate a dodge covered less ground (main's 2D loop did this).
+  The 2D bodies issue one `MovePosition` per step; the aircraft's body is
+  dynamic, so its jink is a velocity the solver integrates, collisions
+  included, rather than a position it is placed at.
 
-Evidence: `tests/test_dodge_provider.py` (121 tests: variant split,
+Evidence: `tests/test_dodge_provider.py` (134 tests: variant split,
 per-variant gate, timestamps and read-only flags, each variant's own body
-move, the aircraft's roll input, the pre-R4 dash without dodge, both input
+move on its own clock (a Rigidbody on the physics step), the aircraft's roll input, the pre-R4 dash without dodge, both input
 backends, reserved names, the Step 3 prompt, ability restoration, Health's
 refusal order, the compose bridge and its warning, both bridges for a dodger
 that blocks, the registry, lowerer, retired params, binding, generation with

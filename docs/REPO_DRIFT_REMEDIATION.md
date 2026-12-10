@@ -754,7 +754,7 @@ serialized fields are `dashForce`, `dashDuration`, `dashCooldown` and
 | Seventh contract | `IDodgeProvider` (`DodgeProvider.cs.j2`, `src/dodge_provider.py`): `DodgeResult` (Started, Dodging, CoolingDown, NoProvider), `TryDodge()`, the read-only `IsDodging` and `IsInvincible`, and `DodgeProviders.DodgePlayer()` and `DodgeProviders.PlayerDodging()` on the Player resolver. `provider_contracts.CONTRACTS` is now `(FIRING, GRENADE, MELEE, PRIMARY_ATTACK, SECONDARY_ATTACK, BLOCK, DODGE)`; no consumer changed. |
 | One gate | `Controller.cs.j2` makes `public DodgeResult TryDodge()` the gate. It refuses Dodging, then CoolingDown, stamps the dodge's start, window and i-frames, and is the only caller of `DodgeRoutine()`. The input is `if (dodgeDown) TryDodge();` in both input backends. |
 | Window and i-frames | Three timestamps replace both flags and the countdown: `_lastDodgeTime` (the cooldown), `_dodgeUntil` (the dodge lasts `max(dashDuration, dashIFrames)`, as before) and `_invincibleUntil` (the i-frames last `dashIFrames` from the start; before, they ended with the dodge, but nothing read them). Only the gate writes them, so a stopped routine can never leave the actor invincible. `_isDodging` and `_isInvincible` survive as read-only properties because the Step 3 prompt advertised them: authored reads still compile, a write is CS0200. `DodgeRoutine()` only moves the body for `dashDuration`. |
-| Body | Each variant moves its own body: the 2D variants their `Rigidbody2D`, the aircraft its `Rigidbody` sideways toward its roll input (a new `_rollInput`, set beside `_throttle`, only with dodge), every other variant its CharacterController. This fixes defect 1. |
+| Body | Each variant moves its own body: the 2D variants their `Rigidbody2D` by one `MovePosition` per physics step; the aircraft its dynamic `Rigidbody` by a sideways velocity toward its roll input (a new `_rollInput`, set beside `_throttle`, only with dodge), held on each physics step and then taken back off; every other variant its CharacterController, per frame. This fixes defect 1. The physics step answers the #334 review: moved per rendered frame, a Rigidbody kept only the last `MovePosition` before each step, so above the physics rate the dodge (main's 2D loop included) covered less ground. |
 | I-frames reach damage | `Health.cs.j2` gains `public System.Func<bool> ReadInvincible`, and `TakeDamage` returns at once while it reads true: before armor, the guard and the invulnerability window, so a refused hit spends nothing. `MicroComposer._emit_context` wires `ReadInvincible` for every Health class on a dodger's target, per object (`GetComponent<IDodgeProvider>()` on the Health's own object), beside Block's `ReadGuard` bridge. A dodger with no Health on its target is a `[compose.dodge]` warning with its remedy. This fixes defect 2. |
 | Lowerer | `_dodge` emits `DodgeProviders.DodgePlayer()` and, only when the result is Started, `WaitWhile(DodgeProviders.PlayerDodging)`, so the route's next step runs once the dodge ends. NoProvider is a logged error with its remedy; Dodging and CoolingDown are logged warnings. |
 | Vocabulary | `Dodge` takes no parameters: `force`, `duration`, `cooldown` and `i_frames` are retired, because the controller's serialized `dashForce`, `dashDuration`, `dashCooldown` and `dashIFrames` own the numbers. A saved arg is named per build in `ignored_args` ("declares no parameters"), never honoured. Its duration is `until_complete`. |
@@ -776,9 +776,10 @@ Evidence (local, this branch):
 - Red, defect 2, structural on main: only the dodge and dash routines name
   `_isInvincible` (they write it), `IsInvincible` has no caller, and
   `Health.cs.j2` names no invincibility.
-- `tests/test_dodge_provider.py`: 121 tests. Per variant: the gate, the
+- `tests/test_dodge_provider.py`: 134 tests. Per variant: the gate, the
   read-only flags, the gate as the only writer of the timestamps and the
-  routine's only caller, each variant's own body move, and the contract in all
+  routine's only caller, each variant's own body move (a Rigidbody on the
+  physics step, the aircraft by a velocity), and the contract in all
   12 dodge variants; their absence plus the no-implementer warning and
   contract-only copy in all 5 others; and a Roslyn compile of each dodge-only
   variant with the lowered `Dodge` (twice, once with a retired arg). Plus the
@@ -791,16 +792,17 @@ Evidence (local, this branch):
   of the dodger, Health and GameContext as composed. The other provider suites
   now use `Grab` as the still-descriptive example.
 - `tools/run_firing_provider_acceptance.ps1`:
-  `I:\UnityAcceptance\FiringProvider_20261210_011751` compiled every
+  `I:\UnityAcceptance\FiringProvider_20261210_020558` compiled every
   shooter, thrower, melee attacker, puncher, kicker, blocker and the 12
   dodgers in a real Unity 6000.1.4f1 Editor with 0 C# errors, and Play Mode
   passed 115 of 115: the earlier 102 plus 12 `DODGE_PROVIDER_VARIANT_PASS`
-  (results=Started,Dodging,CoolingDown moved=1.92 health=80 bystander=90:
-  GameContext wires the Player's Health and no guard, and not a bystander's; a
-  hit lands whole before the dodge; mid-dodge the i-frames refuse hits on this
-  actor only and the gate refuses Dodging; the body moves; after the window a
-  hit lands whole and the cooldown refuses through the gate and the atom, with
-  the warning; after the cooldown the `Feint` entity's lowered atom dodges, its
+  (results=Started,Dodging,CoolingDown moved=1.92 health=80 bystander=90, and
+  moved=1.90 for the aircraft, whose body stays dynamic: GameContext wires the
+  Player's Health and no guard, and not a bystander's; a hit lands whole before
+  the dodge; mid-dodge the i-frames refuse hits on this actor only and the gate
+  refuses Dodging; the body moves, and the aircraft's jink is taken back off;
+  after the window a hit lands whole and the cooldown refuses through the gate
+  and the atom, with the warning; after the cooldown the `Feint` entity's lowered atom dodges, its
   i-frames refuse a hit, and its `Despawn self` runs only once the dodge ends)
   and `DODGE_PROVIDER_NO_PROVIDER_PASS` (no Player, then a block-only Player,
   each refuse NoProvider with the error, and its Health takes the hit whole).

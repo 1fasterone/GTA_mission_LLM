@@ -79,11 +79,18 @@ public sealed class DodgeProviderPlayModeTests
         // Update reads hardware input, which batchmode cannot drive. The test
         // calls the gate exactly as the dodge input and the atom do.
         controller.enabled = false;
-        // No gravity: only the dodge moves the body.
+        // No gravity: only the dodge moves the body. A 2D body is made
+        // kinematic for that; the aircraft's Rigidbody stays dynamic, as its
+        // Awake leaves it (no gravity, no thrust while disabled), because its
+        // jink is a velocity the physics step integrates.
         var body2d = player.GetComponent<Rigidbody2D>();
         if (body2d != null) body2d.bodyType = RigidbodyType2D.Kinematic;
         var body = player.GetComponent<Rigidbody>();
-        if (body != null) body.isKinematic = true;
+        if (body != null)
+        {
+            Assert.IsFalse(body.isKinematic, controllerClass + "'s Awake made its body kinematic.");
+            Assert.IsFalse(body.useGravity, controllerClass + "'s Awake left gravity on.");
+        }
         return controller;
     }
 
@@ -208,6 +215,11 @@ public sealed class DodgeProviderPlayModeTests
         float moved = Vector3.Distance(dodger.transform.position, before);
         Assert.GreaterOrEqual(moved, Force * Window * 0.5f,
             "The dodge of " + dodgerClass + " moved its body " + moved + " m.");
+        // A dynamic body's jink is taken back off once the dodge's movement ends.
+        var dynamicBody = dodger.GetComponent<Rigidbody>();
+        if (dynamicBody != null)
+            Assert.Less(dynamicBody.linearVelocity.magnitude, 0.01f,
+                "The jink of " + dodgerClass + " was never taken back off.");
         health.TakeDamage(Hit);
         expected -= Hit;
         AssertHealth(health, expected, "A hit after the i-frames did not land whole.");

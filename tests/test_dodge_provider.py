@@ -89,8 +89,14 @@ INVINCIBLE_VIEW = "private bool  _isInvincible => Time.time < _invincibleUntil;"
 REFUSE_LINE = "if (ReadInvincible?.Invoke() == true) return;"
 HEALTH_TEMPLATE = "templates/unity/micro/health/Health.cs.j2"
 MOVE_CC = "if (_cc != null) _cc.Move(dir * dashForce * Time.deltaTime);"
-MOVE_2D = "if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * Time.deltaTime);"
-MOVE_RB = "if (_rb != null) _rb.MovePosition(_rb.position + dir * dashForce * Time.deltaTime);"
+MOVE_2D = ("if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * "
+           "Time.fixedDeltaTime);")
+JINK_RB = ("if (_rb != null) _rb.linearVelocity += dir * (dashForce - "
+           "Vector3.Dot(_rb.linearVelocity, dir));")
+UNJINK_RB = ("if (_rb != null) _rb.linearVelocity += dir * (before - "
+             "Vector3.Dot(_rb.linearVelocity, dir));")
+PHYSICS_STEP = ("var step = new WaitForFixedUpdate();", "yield return step;",
+                "elapsed += Time.fixedDeltaTime;")
 # The R4 queue after Dodge: still registered with no lowerer.
 STILL_DESCRIPTIVE = ("Dash", "Grab", "Interact", "UseItem")
 OTHER_PROVIDER_ATOMS = ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
@@ -220,15 +226,53 @@ def test_the_dodge_routine_moves_each_variants_own_body(tmp_path, variant):
     CharacterController and read move input the aircraft does not declare."""
     routine = _method(_controller(tmp_path, variant), ROUTINE)
     if variant.startswith("2d_"):
-        expected, absent = MOVE_2D, (MOVE_CC, MOVE_RB)
+        expected, absent = MOVE_2D, (MOVE_CC, JINK_RB)
     elif variant == "aircraft":
-        expected, absent = MOVE_RB, (MOVE_CC, MOVE_2D, "_moveInput")
+        expected, absent = JINK_RB, (MOVE_CC, MOVE_2D, "_moveInput")
     else:
-        expected, absent = MOVE_CC, (MOVE_2D, MOVE_RB)
+        expected, absent = MOVE_CC, (MOVE_2D, JINK_RB)
     assert routine.count(expected) == 1
     for line in absent:
         assert line not in routine
-    assert "while (elapsed < dashDuration)" in routine
+    assert routine.count("while (elapsed < dashDuration)") == 1
+
+
+@pytest.mark.parametrize("variant", DODGE_VARIANTS)
+def test_a_rigidbody_dodge_moves_on_the_physics_step(tmp_path, variant):
+    """Regression for the #334 review: a Rigidbody moved once per rendered
+    frame keeps only the last MovePosition before each physics step, so above
+    the physics rate the dodge covered less ground. Rigidbody variants now
+    move once per physics step, by the step's own time; a CharacterController
+    still moves per frame."""
+    routine = _method(_controller(tmp_path, variant), ROUTINE)
+    if variant.startswith("2d_") or variant == "aircraft":
+        for token in PHYSICS_STEP:
+            assert routine.count(token) == 1, token
+        assert "Time.deltaTime" not in routine
+        assert "yield return null;" not in routine
+        # Each step's move is issued before the step that carries it.
+        move = MOVE_2D if variant.startswith("2d_") else JINK_RB
+        assert routine.index(move) < routine.index("yield return step;")
+    else:
+        assert "WaitForFixedUpdate" not in routine
+        assert "Time.fixedDeltaTime" not in routine
+        assert routine.count("yield return null;") == 1
+        assert routine.count("elapsed += Time.deltaTime;") == 1
+
+
+def test_the_aircraft_dodge_is_a_velocity_on_its_dynamic_body(tmp_path):
+    """The aircraft's Rigidbody is dynamic (the controller's Awake never makes
+    it kinematic), so its jink is a velocity the solver integrates, not a
+    MovePosition, and it is taken back off when the jink ends."""
+    controller = _controller(tmp_path, "aircraft")
+    assert "isKinematic" not in _method(controller, "private void Awake()")
+    routine = _method(controller, ROUTINE)
+    assert "MovePosition" not in routine
+    assert "float before = _rb != null ? Vector3.Dot(_rb.linearVelocity, dir) : 0f;" in routine
+    order = [routine.index(token) for token in (
+        "float before =", JINK_RB, "yield return step;", UNJINK_RB)]
+    assert order == sorted(order)
+    assert routine.count(UNJINK_RB) == 1
 
 
 def test_the_aircraft_dodge_jinks_toward_its_roll_input(tmp_path):
