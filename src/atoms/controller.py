@@ -330,16 +330,26 @@ CONTROLLER_ATOMS: list[AtomDef] = [
         engines=["unity"],
         params=[],
     ),
+    # R4 (S6): Block raises the Player's guard through its block provider
+    # (IBlockProvider.TryBlock, src/block_provider.py), the same gate the held
+    # R key calls, and a Health on the Player reads that guard before it
+    # applies a hit. The controller owns how much the guard absorbs
+    # (blockReduction), so damage_reduction is retired: here it could only be
+    # ignored or become a second fraction. An atom cannot hold a key, so it
+    # holds the guard for `duration` seconds and its step lasts as long.
     AtomDef(
         name="Block",
         category="controller",
-        description="Hold to enter blocking stance, absorbing a fraction of damage (R or RMB).",
-        duration="until_complete",
+        description=("Raise the Player's guard for `duration` seconds through its block "
+                     "provider (the same gate as holding R), so its Health absorbs the "
+                     "guard's fraction of each hit; a refusal names its reason."),
+        duration="duration_param",
         side_effects=["damage_reduction"],
         aliases=["block", "guard", "parry", "defend"],
         engines=["unity"],
         params=[
-            AtomParam(name="damage_reduction", type="float", default=0.7, description="Fraction absorbed (0–1)"),
+            AtomParam(name="duration", type="float", default=1.0,
+                      description="Seconds the guard is held (0: through the next frame)"),
         ],
     ),
     AtomDef(

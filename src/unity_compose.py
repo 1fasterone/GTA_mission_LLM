@@ -23,7 +23,9 @@ from typing import Any
 from pydantic import BaseModel, Field
 from rich.console import Console
 
+from . import block_provider, provider_contracts
 from .micro import REGISTRY
+from .micro.controller import provides_contract
 from .micro_pipeline import to_pascal
 from .unity_generator import _make_guid, _meta_file, _default_meta
 
@@ -1556,6 +1558,43 @@ class MicroComposer:
                     f"var __inventory = Get<{inventory.class_name}>();\n"
                     f"if (__inventory != null)\n"
                     f"    __inventory.OnUnlockEffect += {interactable.class_name}.UnlockAny;"
+                ),
+            })
+
+        # Block guard -> Health (micro -> micro, per actor; R4, S6). A
+        # controller with the block ability implements IBlockProvider
+        # (src/block_provider.py); a Health on the same object reads its
+        # GuardFraction through ReadGuard before it applies a hit. Before R4
+        # nothing read the guard, so a block absorbed nothing. Paired per
+        # GameObject by GetComponent, never through Get<T>()'s first match, so
+        # one blocker's guard never shields another actor. A Health class is
+        # bridged only when a blocker shares its target; IBlockProvider exists
+        # in the project only then (the controller micro emits it).
+        blockers = [u for u in real_units if u.kind == "controller"
+                    and provides_contract(provider_contracts.BLOCK,
+                                          list(u.abilities or []), u.variant)]
+        for blocker in blockers:
+            if not any(u.kind == "health" and u.target == blocker.target for u in real_units):
+                console.print(
+                    f"  [yellow]WARN[/] \\[compose.block] {blocker.class_name} raises a guard "
+                    f"on target '{blocker.target}', but no Health is composed there, so "
+                    "the guard absorbs nothing. Remedy: compose a health micro on target "
+                    f"'{blocker.target}'.")
+        blocker_targets = {u.target for u in blockers}
+        guarded = sorted({u.class_name for u in real_units
+                          if u.kind == "health" and u.target in blocker_targets})
+        for health_class in guarded:
+            bridges.append({
+                "label": f"Block guard -> {health_class}.{block_provider.GUARD_READER} "
+                         "(micro -> micro, per actor)",
+                "snippet": (
+                    f"foreach (var __guarded in FindObjectsByType<{health_class}>"
+                    "(FindObjectsInactive.Include, FindObjectsSortMode.None))\n"
+                    "{\n"
+                    f"    var __guard = __guarded.GetComponent<{block_provider.CONTRACT}>();\n"
+                    f"    if (__guard != null) __guarded.{block_provider.GUARD_READER} = "
+                    f"() => __guard.{block_provider.GUARD_PROPERTY};\n"
+                    "}"
                 ),
             })
 

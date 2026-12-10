@@ -11,10 +11,6 @@
       "next_slice": "S6",
       "reason": "Unity is advertised by AtomDef, but no snippet lowerer exists. Controller templates are a separate path."
     },
-    "unity:Block": {
-      "next_slice": "S6",
-      "reason": "Unity is advertised by AtomDef, but no snippet lowerer exists. Controller templates are a separate path."
-    },
     "unity:Boost": {
       "next_slice": "S6",
       "reason": "Unity is advertised by AtomDef, but no snippet lowerer exists. Controller templates are a separate path."

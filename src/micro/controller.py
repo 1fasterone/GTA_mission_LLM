@@ -508,7 +508,8 @@ C# RULES for extra_* bodies:
   Reference baseline fields directly: moveSpeed, sprintSpeed, jumpForce, _grounded,
   _rb (2D/vehicle/aircraft), _cc (3D person), _velocity (3D person).
   For shooting: _currentAmmo, _isReloading, _lastFireTime, _isAiming, _weaponIndex, _grenadesLeft.
-  For fighting: _isBlocking, _isDodging, _isInvincible,
+  For fighting: _isDodging, _isInvincible,
+  _isBlocking (read-only: whether the guard is up),
   _primaryCooldown (read-only: seconds until the next punch is accepted),
   _secondaryCooldown (read-only: seconds until the next kick is accepted).
   No `using` inside method bodies — put them in extra_usings.
@@ -749,7 +750,8 @@ class ControllerPipeline(UnityMicroPipeline):
         "blockreduction", "dodgeforce", "dodgecooldown", "dodgeiframes",
         "_primarycooldown", "_lastprimarytime", "tryprimaryattack", "primarystrike",
         "_secondarycooldown", "_lastsecondarytime", "trysecondaryattack",
-        "secondarystrike", "_isblocking",
+        "secondarystrike", "_isblocking", "_blockuntil", "_lastblockframe", "tryblock",
+        "raiseguard", "guardfraction",
         "_isdodging", "_isinvincible", "_dodgecooldown", "_grabcooldown",
         "throwdamage", "throwrange", "throwforce", "throwcooldown",
         "_throwcooldown", "_carriedobject", "_facing",
@@ -837,7 +839,8 @@ class ControllerPipeline(UnityMicroPipeline):
             "primary_attack":  ("tryprimaryattack", "_primarycooldown", "_lastprimarytime"),
             "secondary_attack": ("trysecondaryattack", "_secondarycooldown",
                                  "_lastsecondarytime"),
-            "block":           ("_isblocking",),
+            "block":           ("_isblocking", "tryblock", "_blockuntil", "_lastblockframe",
+                                "guardfraction"),
             "dodge":           ("dodgeroutine", "_isdodging", "_isinvincible"),
         }
         _authored_blob = "\n".join([
@@ -1063,7 +1066,7 @@ class ControllerPipeline(UnityMicroPipeline):
             # through (IFiringProvider: Shoot, Reload, CycleWeapon;
             # IGrenadeProvider: ThrowGrenade; IMeleeProvider: MeleeAttack;
             # IPrimaryAttackProvider: PrimaryAttack;
-            # ISecondaryAttackProvider: SecondaryAttack).
+            # ISecondaryAttackProvider: SecondaryAttack; IBlockProvider: Block).
             # The generator emits a contract-only copy instead when such an
             # atom is lowered and no composed controller provides it.
             (scripts_dir / contract.script).write_text(

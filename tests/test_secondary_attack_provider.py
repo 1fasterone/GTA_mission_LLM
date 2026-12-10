@@ -92,8 +92,8 @@ COOLDOWN_LINE = ("if (Time.time < _lastSecondaryTime + secondaryCooldown) "
 STRIKE_CALL = "return StrikeAhead(secondaryDamage, secondaryRange, secondaryRange * 0.6f);"
 READ_ONLY_COOLDOWN = ("private float _secondaryCooldown => "
                       "Mathf.Max(0f, _lastSecondaryTime + secondaryCooldown - Time.time);")
-# The R4 queue after SecondaryAttack: still registered with no lowerer.
-STILL_DESCRIPTIVE = ("Block", "Interact", "UseItem")
+# The R4 queue after SecondaryAttack and Block: still registered with no lowerer.
+STILL_DESCRIPTIVE = ("Dodge", "Interact", "UseItem")
 
 
 def _schema_for(variant: str, abilities: list[str] | None = None,
@@ -292,7 +292,7 @@ def test_variants_without_a_secondary_controller_emit_no_gate(tmp_path, variant)
 # ── the provider contract registry ────────────────────────────────────────────
 
 def test_secondary_attack_routes_through_its_own_contract():
-    assert provider_contracts.CONTRACTS[-1] is provider_contracts.SECONDARY_ATTACK
+    assert provider_contracts.CONTRACTS[4] is provider_contracts.SECONDARY_ATTACK
     assert (provider_contracts.contract_for_atom("SecondaryAttack")
             is provider_contracts.SECONDARY_ATTACK)
     assert (provider_contracts.contract_for_atom("PrimaryAttack")
@@ -682,17 +682,17 @@ def test_the_committed_inventories_carry_the_secondary_attack_route():
     row = _row(inventory, "unity:AtomDef:SecondaryAttack")
     assert row["classification"] == "connected_and_owned"
     assert row["mode"] == "shared_secondary_attack_provider"
-    assert inventory["summary"] == {"connected_and_owned": 11, "retired": 1}
+    assert inventory["summary"] == {"connected_and_owned": 12, "retired": 1}
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 18, "executable": 78}
+    assert support["summary"]["unity"] == {"descriptive": 17, "executable": 79}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
     for atom in (*OTHER_PROVIDER_ATOMS, "SecondaryAttack"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 18
+    assert len(remaining) == 17
     # The next behaviors in the R4 queue are still baselined.
     for atom in STILL_DESCRIPTIVE:
         assert f"unity:{atom}" in remaining

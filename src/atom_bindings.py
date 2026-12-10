@@ -180,7 +180,8 @@ class AtomBinding(BaseModel):
     # Lowered atoms only (R3): the scene contract its C# resolves at runtime.
     runtime_provider: Optional[RuntimeProvider] = None
     # Lowered atoms only (R3): args an atom that declares no parameters was
-    # given. Its lowerer reads none of them, so they change nothing.
+    # given, and (R4) args a provider-lowered atom does not declare. Its
+    # lowerer reads none of them, so they change nothing.
     ignored_args: list[str] = Field(default_factory=list)
     # Lowered atoms only: its emitted C# destroys the host it runs on
     # (`Despawn self` -> `Destroy(gameObject);`).
@@ -239,6 +240,34 @@ def _provider(handler: object) -> str:
     return f"{path}:{name}"
 
 
+def _ignored_args(name: str, args: Mapping[str, object]) -> list[str]:
+    """The args a lowered atom was given that its lowerer reads none of.
+
+    An atom that declares no parameters reads none (R3). A provider-lowered
+    atom reads only the parameters it declares (R4): Block's lowerer reads
+    `duration` and nothing else, so a saved schema's retired
+    `damage_reduction` is named here, never honoured or rewritten. Other
+    lowerers are not claimed to read only their declared parameters.
+    """
+    definition = ATOM_REGISTRY.get(name)
+    if definition is None:
+        return []
+    if not definition.params:
+        return sorted(args)
+    if provider_contracts.contract_for_atom(name) is None:
+        return []
+    declared = {param.name for param in definition.params}
+    return sorted(arg for arg in args if arg not in declared)
+
+
+def _ignored_args_reason(name: str) -> str:
+    """Why `_ignored_args` named an atom's args, for the build warning."""
+    definition = ATOM_REGISTRY.get(name)
+    if definition is None or not definition.params:
+        return "declares no parameters"
+    return "declares only " + ", ".join(param.name for param in definition.params)
+
+
 def bind_atom(index: int, invocation: AtomInvocation,
               implementers: Optional[Mapping[str, str]] = None) -> AtomBinding:
     """Validate one dynamic atom reference against the registry and lowerers.
@@ -255,8 +284,7 @@ def bind_atom(index: int, invocation: AtomInvocation,
         args = dict(invocation.args or {})
         # The exact call unity_atom_snippet makes during generation.
         code = handler(dict(args))
-        ignored = (sorted(args) if definition is not None and not definition.params
-                   else [])
+        ignored = _ignored_args(name, args)
         return AtomBinding(index=index, atom=name, status="lowered",
                            provider=_provider(handler), host_members=host_members(code),
                            runtime_provider=runtime_provider(code, implementers or {}),
@@ -493,7 +521,7 @@ def _route_messages(record: AtomBindings) -> list[str]:
                 if binding.ignored_args:
                     messages.append(
                         f"atom bindings: {route.source}[{binding.index}] {binding.atom!r} "
-                        "declares no parameters, so arg(s) "
+                        f"{_ignored_args_reason(binding.atom)}, so arg(s) "
                         f"{', '.join(binding.ignored_args)} change nothing in the "
                         "emitted C#")
                 if binding.undefined_inputs:
