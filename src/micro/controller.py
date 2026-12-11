@@ -757,6 +757,7 @@ class ControllerPipeline(UnityMicroPipeline):
         # the dodge's serialized fields, its gate and its state (R4, S6)
         "dashforce", "dashduration", "dashcooldown", "dashiframes", "_dashcooldowntimer",
         "trydodge", "dodgeroutine", "_lastdodgetime", "_dodgeuntil", "_invincibleuntil",
+        "trydash", "dashroutine", "isdashing",
         "isdodging", "isinvincible", "_rollinput",
         "throwdamage", "throwrange", "throwforce", "throwcooldown",
         "_throwcooldown", "_carriedobject", "_facing",
@@ -847,6 +848,8 @@ class ControllerPipeline(UnityMicroPipeline):
             "block":           ("_isblocking", "tryblock", "_blockuntil", "_lastblockframe",
                                 "guardfraction"),
             "dodge":           ("dodgeroutine", "_isdodging", "_isinvincible", "trydodge",
+                                "_lastdodgetime", "_dodgeuntil", "_invincibleuntil"),
+            "dash":            ("dashroutine", "trydash", "_isdodging", "_isinvincible",
                                 "_lastdodgetime", "_dodgeuntil", "_invincibleuntil"),
         }
         _authored_blob = "\n".join([
@@ -1073,7 +1076,7 @@ class ControllerPipeline(UnityMicroPipeline):
             # IGrenadeProvider: ThrowGrenade; IMeleeProvider: MeleeAttack;
             # IPrimaryAttackProvider: PrimaryAttack;
             # ISecondaryAttackProvider: SecondaryAttack; IBlockProvider: Block;
-            # IDodgeProvider: Dodge).
+            # IDodgeProvider: Dodge; IDashProvider: Dash).
             # The generator emits a contract-only copy instead when such an
             # atom is lowered and no composed controller provides it.
             (scripts_dir / contract.script).write_text(

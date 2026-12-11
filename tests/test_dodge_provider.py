@@ -11,8 +11,9 @@ public gate now owns the dodge's cooldown, window and i-frames, and the
 i-frames reach damage: Health reads them through `ReadInvincible`, which
 GameContext points at the dodge provider on the same object.
 
-Dash shares the dodge's key and state but is not migrated here: a controller
-with dash and no dodge keeps the pre-R4 dash and implements no contract.
+Dash shares the dodge's key and state and is migrated in its own step
+(tests/test_dash_provider.py): a controller with dash and no dodge implements
+IDashProvider, and one with both answers dash through the dodge gate.
 
 Every schema and controller below is engineer-authored test data, never
 Pipeline LLM output. Coverage is per controller variant: each variant whose
@@ -98,7 +99,7 @@ UNJINK_RB = ("if (_rb != null) _rb.linearVelocity += dir * (before - "
 PHYSICS_STEP = ("var step = new WaitForFixedUpdate();", "yield return step;",
                 "elapsed += Time.fixedDeltaTime;")
 # The R4 queue after Dodge: still registered with no lowerer.
-STILL_DESCRIPTIVE = ("Dash", "Grab", "Interact", "UseItem")
+STILL_DESCRIPTIVE = ("Grab", "Interact", "UseItem")
 OTHER_PROVIDER_ATOMS = ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
                         "PrimaryAttack", "SecondaryAttack", "Block")
 
@@ -302,21 +303,6 @@ def test_the_window_and_the_i_frames_are_the_serialized_fields(tmp_path):
     assert WINDOW_LINE in gate and I_FRAMES_LINE in gate
 
 
-def test_dash_without_dodge_keeps_the_pre_r4_dash(tmp_path):
-    """Dash is its own step: without dodge it implements no contract and
-    keeps its own countdown and routine."""
-    schema, scripts = _write(tmp_path, "fighting", abilities=["dash", "primary_attack"])
-    assert not provides_contract(provider_contracts.DODGE, schema.abilities, "fighting")
-    controller = (scripts / "Dodger.cs").read_text(encoding="utf-8")
-    assert "IDodgeProvider" not in controller
-    assert "TryDodge" not in controller
-    assert not (scripts / dodge_provider.SCRIPT).exists()
-    assert "    private bool  _isDodging;" in controller
-    assert "    private bool  _isInvincible;" in controller
-    assert ("if (dodgeDown && _dashCooldownTimer <= 0f && !_isDodging) "
-            "StartCoroutine(DashRoutine());") in controller
-
-
 def test_dodge_with_dash_renders_only_the_gate(tmp_path):
     controller = _controller(tmp_path, abilities=["dodge", "dash"])
     assert "IDodgeProvider" in _declaration(controller)
@@ -432,8 +418,8 @@ def test_game_context_wires_the_i_frames_to_the_health_on_the_dodgers_target(tmp
 
 @pytest.mark.parametrize("abilities", [["block"], ["dash", "primary_attack"]])
 def test_no_dodger_means_no_i_frames_bridge(tmp_path, abilities):
-    """A blocker is not a dodger, and neither is a dash controller: dash
-    implements no contract yet."""
+    """A blocker is not a dodger, and neither is a dash controller: it
+    implements the dash contract, wired by the dash bridge instead."""
     other = Subsystem(kind="controller", variant="fighting", target="player", name="Fighter",
                       options={"input_backend": "legacy", "abilities": abilities})
     context = _context(_compose(tmp_path, [other, PLAYER_HEALTH]))
@@ -461,7 +447,7 @@ def test_a_dodger_that_blocks_gets_both_bridges(tmp_path):
 # ── the provider contract registry ────────────────────────────────────────────
 
 def test_dodge_routes_through_its_own_contract():
-    assert provider_contracts.CONTRACTS[-1] is provider_contracts.DODGE
+    assert provider_contracts.CONTRACTS[-2] is provider_contracts.DODGE
     assert provider_contracts.contract_for_atom("Dodge") is provider_contracts.DODGE
     assert provider_contracts.contract_for_atom("Block") is provider_contracts.BLOCK
     for atom in STILL_DESCRIPTIVE:
@@ -556,11 +542,6 @@ def test_retired_params_are_named_in_the_build_warnings():
     generator, _ = _generate(_schema(atoms=[_dodge(force=20.0, cooldown=0.1)]))
     assert any("atoms[0] 'Dodge' declares no parameters, so arg(s) cooldown, force change "
                "nothing" in warning for warning in generator.last_atom_binding_report.warnings)
-
-
-def test_dash_is_still_descriptive():
-    assert "Dash" not in unity._SNIPPETS
-    assert bind_atom(0, AtomInvocation(atom="Dash")).status == "descriptive"
 
 
 # ── generation, per variant ───────────────────────────────────────────────────
@@ -844,17 +825,17 @@ def test_the_committed_inventories_carry_the_dodge_route():
     row = _row(inventory, "unity:AtomDef:Dodge")
     assert row["classification"] == "connected_and_owned"
     assert row["mode"] == "shared_dodge_provider"
-    assert inventory["summary"] == {"connected_and_owned": 13, "retired": 1}
+    assert inventory["summary"] == {"connected_and_owned": 14, "retired": 1}
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 16, "executable": 80}
+    assert support["summary"]["unity"] == {"descriptive": 15, "executable": 81}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
-    for atom in (*OTHER_PROVIDER_ATOMS, "Dodge"):
+    for atom in (*OTHER_PROVIDER_ATOMS, "Dodge", "Dash"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 16
+    assert len(remaining) == 15
     for atom in STILL_DESCRIPTIVE:
         assert f"unity:{atom}" in remaining
 

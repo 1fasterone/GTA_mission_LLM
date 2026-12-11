@@ -134,20 +134,24 @@ CONTROLLER_ATOMS: list[AtomDef] = [
             AtomParam(name="cooldown",   type="float", default=2.0, description="Cooldown before next boost"),
         ],
     ),
+    # R4 (S6): Dash dashes once through the Player's dash provider
+    # (IDashProvider.TryDash, src/dash_provider.py), the same gate the Q key
+    # calls, and a Health on the Player refuses hits while the dash's i-frames
+    # run. The controller owns the dash's force, window, cooldown and i-frames
+    # (dashForce, dashDuration, dashCooldown, dashIFrames), so the atom takes
+    # no params: here they could only be ignored or become a second cooldown.
+    # Its step lasts as long as the dash it started.
     AtomDef(
         name="Dash",
         category="controller",
-        description="Quick directional dash with brief invincibility (Q or double-tap dir).",
-        duration="duration_param",
-        side_effects=["position", "velocity"],
+        description=("Dash once in the move direction through the Player's dash provider "
+                     "(the same gate as Q), so its Health refuses hits while the dash's "
+                     "i-frames run; a refusal names its reason."),
+        duration="until_complete",
+        side_effects=["position", "invincibility"],
         aliases=["dash", "quick_step"],
         engines=["unity"],
-        params=[
-            AtomParam(name="force",    type="float", default=15.0, description="Impulse force in dash direction"),
-            AtomParam(name="duration", type="float", default=0.15, description="Dash window in seconds"),
-            AtomParam(name="cooldown", type="float", default=1.0,  description="Cooldown before next dash"),
-            AtomParam(name="i_frames", type="float", default=0.1,  description="Invincible seconds during dash"),
-        ],
+        params=[],
     ),
 
     # ── AIRCRAFT ──────────────────────────────────────────────────────────────

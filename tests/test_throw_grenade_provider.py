@@ -272,7 +272,8 @@ def test_each_atom_routes_through_exactly_one_contract():
                                             provider_contracts.PRIMARY_ATTACK,
                                             provider_contracts.SECONDARY_ATTACK,
                                             provider_contracts.BLOCK,
-                                            provider_contracts.DODGE)
+                                            provider_contracts.DODGE,
+                                            provider_contracts.DASH)
     assert provider_contracts.contract_for_atom("ThrowGrenade") is provider_contracts.GRENADE
     for atom in ("Shoot", "Reload", "CycleWeapon"):
         assert provider_contracts.contract_for_atom(atom) is provider_contracts.FIRING
@@ -620,7 +621,7 @@ def test_the_committed_inventories_carry_the_throw_grenade_route():
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 16
+    assert len(remaining) == 15
 
 
 # ── Roslyn against the real Unity reference assemblies, per variant ───────────

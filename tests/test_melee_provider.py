@@ -648,7 +648,7 @@ def test_the_committed_inventories_carry_the_melee_attack_route():
     assert row["mode"] == "shared_melee_provider"
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 16, "executable": 80}
+    assert support["summary"]["unity"] == {"descriptive": 15, "executable": 81}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
     for atom in ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
@@ -656,7 +656,7 @@ def test_the_committed_inventories_carry_the_melee_attack_route():
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 16
+    assert len(remaining) == 15
     # The next behaviors in the R4 queue are still baselined.
     for atom in ("Grab", "Interact", "UseItem"):
         assert f"unity:{atom}" in remaining

@@ -14,7 +14,9 @@ the Block atom and the held block input share the block provider's gate in
 every variant that implements that one, the guard reaching the Player's Health
 through the GameContext bridge, and the Dodge atom and the dodge input share
 the dodge provider's gate in every variant that implements that one, its
-i-frames reaching the Player's Health through another GameContext bridge.
+i-frames reaching the Player's Health through another GameContext bridge, and the Dash atom and the dash input
+share the dash provider's gate in every variant that implements that one, its
+i-frames reaching the same Health through a third.
 
 Every C# file written here comes from a production emitter:
 
@@ -41,6 +43,9 @@ Every C# file written here comes from a production emitter:
   ``MicroComposer.compose`` with the ``block`` ability alone, the
   ``BlockProvider`` it emits, and one ``GuardDodger`` with ``block`` and
   ``dodge`` for the mid-dodge refusal;
+- one R4 dasher per dash variant (``dash_variants()``), each from
+  ``MicroComposer.compose`` with the ``dash`` ability alone, and the
+  ``DashProvider`` it emits;
 - one R4 dodger per dodge variant (``dodge_variants()``), each from
   ``MicroComposer.compose`` with the ``dodge`` ability alone, and the
   ``DodgeProvider`` it emits;
@@ -89,6 +94,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 from src import (  # noqa: E402
     block_provider,
+    dash_provider,
     dodge_provider,
     firing_provider,
     grenade_provider,
@@ -242,6 +248,16 @@ DODGE_OPTIONS = {
 }
 # The Player's Health the guard and the i-frames reach. No invulnerability
 # window, so every hit the test deals counts; the schema's 100 HP otherwise.
+# R4 (S6) dashers: the dash ability alone, so each proves the dash contract
+# stands without a dodge, an attack or a guard. Same defaults as the dodgers.
+DASH_OPTIONS = {
+    "input_backend": "legacy",
+    "abilities": ["dash"],
+}
+# The one dash-only controller composed beside the GuardDodger and GuardHealth
+# so the acceptance GameContext also carries the "Dash i-frames" bridge (a
+# controller with both abilities is wired by the dodge bridge alone).
+GUARD_DASHER = "GuardDasher"
 GUARD_HEALTH = Subsystem(kind="health", variant="simple", target="player",
                          name="GuardHealth", options={"invuln_time": 0.0})
 # The entity whose atoms route hosts the lowered Block atom: the guard for
@@ -257,6 +273,12 @@ BLOCK_ENTITY_ATOMS = [AtomInvocation(atom="Block", args={"duration": BLOCK_SECON
 DODGE_ENTITY = "Feint"
 DODGE_ENTITY_ATOMS = [AtomInvocation(atom="Dodge"),
                       AtomInvocation(atom="Despawn", args={"entity": "self"})]
+# The entity whose atoms route hosts the lowered Dash atom: one dash, then
+# Despawn of itself, so EntityBehavior runs it once. The Dash step lasts as
+# long as the dash it started, so the host outlives it.
+DASH_ENTITY = "Sprint"
+DASH_ENTITY_ATOMS = [AtomInvocation(atom="Dash"),
+                     AtomInvocation(atom="Despawn", args={"entity": "self"})]
 # The entity whose atoms route hosts the lowered Reload atom. Its sequence
 # ends in Despawn of itself, so EntityBehavior runs it exactly once; a
 # sequence that does not end in Despawn loops (one pass per frame since #302),
@@ -363,6 +385,11 @@ def dodge_variants() -> list[str]:
     return _provider_variants(provider_contracts.DODGE, DODGE_OPTIONS["abilities"])
 
 
+def dash_variants() -> list[str]:
+    """Every variant that implements the dash provider with the dashers' abilities."""
+    return _provider_variants(provider_contracts.DASH, DASH_OPTIONS["abilities"])
+
+
 def _pascal(variant: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in variant.split("_"))
 
@@ -400,6 +427,11 @@ def secondary_kicker_name(variant: str) -> str:
 def dodge_dodger_name(variant: str) -> str:
     """The class name of a variant's dodger (``2d_platformer`` -> ``Dodge2dPlatformer``)."""
     return "Dodge" + _pascal(variant)
+
+
+def dash_dasher_name(variant: str) -> str:
+    """The class name of a variant's dasher (``2d_platformer`` -> ``Dash2dPlatformer``)."""
+    return "Dash" + _pascal(variant)
 
 
 def block_blocker_name(variant: str) -> str:
@@ -447,6 +479,16 @@ def _dodge_subsystem(variant: str) -> Subsystem:
                      name=dodge_dodger_name(variant), options=deepcopy(DODGE_OPTIONS))
 
 
+def _dash_subsystem(variant: str) -> Subsystem:
+    return Subsystem(kind="controller", variant=variant, target="player",
+                     name=dash_dasher_name(variant), options=deepcopy(DASH_OPTIONS))
+
+
+def _guard_dasher_subsystem() -> Subsystem:
+    return Subsystem(kind="controller", variant=dash_variants()[0], target="player",
+                     name=GUARD_DASHER, options=deepcopy(DASH_OPTIONS))
+
+
 def _guard_dodger_subsystem() -> Subsystem:
     return Subsystem(kind="controller", variant=block_variants()[0], target="player",
                      name=GUARD_DODGER, options=deepcopy(GUARD_DODGER_OPTIONS))
@@ -461,7 +503,8 @@ def _health_sources(staging: Path) -> dict[str, str]:
     controller class, so it serves every blocker and every dodger the tests put
     beside a GuardHealth, and wires nothing where the contract is absent.
     """
-    MicroComposer(PROJECT).compose([_guard_dodger_subsystem(), GUARD_HEALTH], staging)
+    MicroComposer(PROJECT).compose([_guard_dodger_subsystem(), _guard_dasher_subsystem(),
+                                    GUARD_HEALTH], staging)
     micros = staging / "Micros"
     health = (micros / "health" / "Scripts" / f"{GUARD_HEALTH.name}.cs").read_text(encoding="utf-8")
     context = (micros / "context" / "Scripts" / "GameContext.cs").read_text(encoding="utf-8")
@@ -471,8 +514,11 @@ def _health_sources(staging: Path) -> dict[str, str]:
     i_frames = (f"var __dodge = __evader.GetComponent<{dodge_provider.CONTRACT}>();",
                 f"__evader.{dodge_provider.INVINCIBLE_READER} = () => "
                 f"__dodge.{dodge_provider.INVINCIBLE_PROPERTY};")
-    if (context.count(f"FindObjectsByType<{GUARD_HEALTH.name}>") != 2
-            or not all(line in context for line in (*guard, *i_frames))):
+    dash_i_frames = (f"var __dash = __dasher.GetComponent<{dash_provider.CONTRACT}>();",
+                     f"__dasher.{dash_provider.INVINCIBLE_READER} = () => "
+                     f"__dash.{dash_provider.INVINCIBLE_PROPERTY};")
+    if (context.count(f"FindObjectsByType<{GUARD_HEALTH.name}>") != 3
+            or not all(line in context for line in (*guard, *i_frames, *dash_i_frames))):
         raise RuntimeError("the composed GameContext does not wire the guard and the i-frames "
                            "to GuardHealth")
     for declaration in (f"public System.Func<float> {block_provider.GUARD_READER};",
@@ -517,7 +563,8 @@ def emit(project_path: Path) -> dict[str, str]:
                    *(_secondary_subsystem(variant) for variant in secondary_variants()),
                    *(_block_subsystem(variant) for variant in block_variants()),
                    _guard_dodger_subsystem(),
-                   *(_dodge_subsystem(variant) for variant in dodge_variants())]
+                   *(_dodge_subsystem(variant) for variant in dodge_variants()),
+                   *(_dash_subsystem(variant) for variant in dash_variants())]
     with tempfile.TemporaryDirectory(prefix="firing-provider-") as temp_dir:
         for index, subsystem in enumerate(controllers):
             sources, units = _compose(subsystem, Path(temp_dir) / f"c{index}" / "Assets")
@@ -552,6 +599,8 @@ def emit(project_path: Path) -> dict[str, str]:
         raise RuntimeError("the blockers emitted no block contract")
     if dodge_provider.SCRIPT not in written:
         raise RuntimeError("the dodgers emitted no dodge contract")
+    if dash_provider.SCRIPT not in written:
+        raise RuntimeError("the dashers emitted no dash contract")
     guard_dodger = next(unit for unit in controller_units if unit.class_name == GUARD_DODGER)
     if not {"block", "dodge"} <= set(guard_dodger.abilities):
         raise RuntimeError(f"{GUARD_DODGER} lost block or dodge: {guard_dodger.abilities}")
@@ -590,13 +639,16 @@ def emit(project_path: Path) -> dict[str, str]:
                                               atoms=list(BLOCK_ENTITY_ATOMS)),
                                    EntitySpec(name=DODGE_ENTITY, kind="prop", count=1,
                                               atoms=list(DODGE_ENTITY_ATOMS)),
+                                   EntitySpec(name=DASH_ENTITY, kind="prop", count=1,
+                                              atoms=list(DASH_ENTITY_ATOMS)),
                                    EntitySpec(name=CONTACT_ENTITY, kind="pickup", count=1,
                                               atoms=list(CONTACT_ENTITY_ATOMS))])
     # The hit-scan shooter implements the firing contract, the first grenade
     # thrower the grenade contract, the first melee attacker the melee
     # contract, the first puncher the primary-attack contract, the first kicker
     # the secondary-attack contract, the first blocker the block contract and
-    # the first dodger the dodge contract; each atom binds to its own
+    # the first dodger the dodge contract and the first dasher the dash contract;
+    # each atom binds to its own
     # contract's one.
     grenade_thrower = grenade_shooter_name(grenade_variants()[0])
     grenade_unit = next(unit for unit in controller_units
@@ -612,10 +664,12 @@ def emit(project_path: Path) -> dict[str, str]:
     block_unit = next(unit for unit in controller_units if unit.class_name == blocker)
     dodger = dodge_dodger_name(dodge_variants()[0])
     dodge_unit = next(unit for unit in controller_units if unit.class_name == dodger)
+    dasher = dash_dasher_name(dash_variants()[0])
+    dash_unit = next(unit for unit in controller_units if unit.class_name == dasher)
     files = generator.generate(schema, {},
                                composed_units=[controller_units[0], grenade_unit, melee_unit,
                                                primary_unit, secondary_unit, block_unit,
-                                               dodge_unit])
+                                               dodge_unit, dash_unit])
     for source, atom, implementer in (
             ("atoms", "Shoot", HITSCAN.name),
             (f"entities[{RELOAD_ENTITY}].atoms", "Reload", HITSCAN.name),
@@ -625,7 +679,8 @@ def emit(project_path: Path) -> dict[str, str]:
             (f"entities[{PRIMARY_ENTITY}].atoms", "PrimaryAttack", puncher),
             (f"entities[{SECONDARY_ENTITY}].atoms", "SecondaryAttack", kicker),
             (f"entities[{BLOCK_ENTITY}].atoms", "Block", blocker),
-            (f"entities[{DODGE_ENTITY}].atoms", "Dodge", dodger)):
+            (f"entities[{DODGE_ENTITY}].atoms", "Dodge", dodger),
+            (f"entities[{DASH_ENTITY}].atoms", "Dash", dasher)):
         route = generator.last_atom_bindings.route(source)
         binding = route.atoms[0] if route is not None and route.atoms else None
         if (binding is None or binding.atom != atom or binding.runtime_provider is None
@@ -643,7 +698,8 @@ def emit(project_path: Path) -> dict[str, str]:
                                 (PRIMARY_ENTITY, PRIMARY_ENTITY_ATOMS, "PrimaryAttack"),
                                 (SECONDARY_ENTITY, SECONDARY_ENTITY_ATOMS, "SecondaryAttack"),
                                 (BLOCK_ENTITY, BLOCK_ENTITY_ATOMS, "Block"),
-                                (DODGE_ENTITY, DODGE_ENTITY_ATOMS, "Dodge")):
+                                (DODGE_ENTITY, DODGE_ENTITY_ATOMS, "Dodge"),
+                                (DASH_ENTITY, DASH_ENTITY_ATOMS, "Dash")):
         behavior = entity_behavior_class_name(entity)
         behavior_source = files[f"{PROJECT}/Assets/Scripts/{behavior}.cs"]
         contract = provider_contracts.contract_for_atom(atom)
@@ -693,7 +749,7 @@ def main() -> int:
     # PRIMARY_ATTACK_PROVIDER_VARIANT_PASS per puncher, one
     # SECONDARY_ATTACK_PROVIDER_VARIANT_PASS per kicker, one
     # BLOCK_PROVIDER_VARIANT_PASS per blocker and one DODGE_PROVIDER_VARIANT_PASS
-    # per dodger named here.
+    # per dodger and one DASH_PROVIDER_VARIANT_PASS per dasher named here.
     print("reload_shooters=" + ",".join(reload_shooter_name(v) for v in reload_variants()))
     print("cycle_shooters=" + ",".join(cycle_shooter_name(v) for v in cycle_variants()))
     print("grenade_shooters=" + ",".join(grenade_shooter_name(v) for v in grenade_variants()))
@@ -703,6 +759,7 @@ def main() -> int:
                                           for v in secondary_variants()))
     print("block_blockers=" + ",".join(block_blocker_name(v) for v in block_variants()))
     print("dodge_dodgers=" + ",".join(dodge_dodger_name(v) for v in dodge_variants()))
+    print("dash_dashers=" + ",".join(dash_dasher_name(v) for v in dash_variants()))
     return 0
 
 
