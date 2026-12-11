@@ -244,6 +244,7 @@ _MELEE_TEMPLATE = _contract_template(provider_contracts.MELEE)
 _PRIMARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.PRIMARY_ATTACK)
 _SECONDARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.SECONDARY_ATTACK)
 _BLOCK_TEMPLATE = _contract_template(provider_contracts.BLOCK)
+_DODGE_TEMPLATE = _contract_template(provider_contracts.DODGE)
 # The guard is the first gate whose state must reach another micro: Health
 # reads it before applying a hit, and GameContext wires that read per actor.
 _HEALTH_TEMPLATE = "templates/unity/micro/health/Health.cs.j2"
@@ -390,6 +391,33 @@ _GATE_PROOFS: dict[str, _GateProof] = {
         routine_declaration="void RaiseGuard(",
         input_name="block",
     ),
+    # R4 (S6), eighth behavior: the seventh contract. Like the guard, the
+    # i-frames must reach damage: a seam that stopped at the controller would
+    # prove a flag nothing reads, which is what the i-frames were before R4.
+    "Dodge": _GateProof(
+        tokens=(
+            (_DODGE_TEMPLATE, "DodgeResult TryDodge();"),
+            (_DODGE_TEMPLATE, "bool IsDodging { get; }"),
+            (_DODGE_TEMPLATE, "bool IsInvincible { get; }"),
+            (_DODGE_TEMPLATE, "public static DodgeResult DodgePlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (dodgeDown) TryDodge();"),
+            # The gate owns the cooldown and the i-frames; both flags only
+            # read its timestamps.
+            (_CONTROLLER_TEMPLATE,
+             "if (Time.time < _lastDodgeTime + dashCooldown) return DodgeResult.CoolingDown;"),
+            (_CONTROLLER_TEMPLATE, "_invincibleUntil = Time.time + dashIFrames;"),
+            (_CONTROLLER_TEMPLATE, "private bool  _isInvincible => Time.time < _invincibleUntil;"),
+            (_HEALTH_TEMPLATE, "if (ReadInvincible?.Invoke() == true) return;"),
+            ("src/unity_compose.py",
+             "__evader.GetComponent<{dodge_provider.CONTRACT}>()"),
+            ("src/unity_compose.py",
+             "if (__dodge != null) __evader.{dodge_provider.INVINCIBLE_READER} = "),
+        ),
+        gate_signature="public DodgeResult TryDodge()",
+        routine_call="DodgeRoutine()",
+        routine_declaration="IEnumerator DodgeRoutine()",
+        input_name="dodge",
+    ),
 }
 
 
@@ -433,8 +461,8 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
     R3 (S5) proved Shoot -> TryFire; R4 (S6) proves Reload -> TryReload,
     CycleWeapon -> TryCycleWeapon, ThrowGrenade -> TryThrowGrenade,
     MeleeAttack -> TryMeleeAttack, PrimaryAttack -> TryPrimaryAttack,
-    SecondaryAttack -> TrySecondaryAttack and Block -> TryBlock the same way.
-    Returns
+    SecondaryAttack -> TrySecondaryAttack, Block -> TryBlock and Dodge ->
+    TryDodge the same way. Returns
     ``(lifecycle_seam, missing_seam, provenance)``. Each
     proof is read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
@@ -782,8 +810,8 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             template_owner_preserved="ControllerPipeline",
         ),
         # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon, ThrowGrenade,
-        # MeleeAttack, PrimaryAttack, SecondaryAttack and Block: each atom and
-        # its player input share one provider gate.
+        # MeleeAttack, PrimaryAttack, SecondaryAttack, Block and Dodge: each
+        # atom and its player input share one provider gate.
         *[_provider_connection(atom, contract, baseline,
                                provider_owners[contract.contract])
           for contract in provider_contracts.CONTRACTS
@@ -797,7 +825,8 @@ def _provider_connection(atom: str, contract: provider_contracts.ProviderContrac
     """The route of one provider-lowered atom, in its contract's mode
     (``shared_firing_provider``, ``shared_grenade_provider``,
     ``shared_melee_provider``, ``shared_primary_attack_provider``,
-    ``shared_secondary_attack_provider``, ``shared_block_provider``)."""
+    ``shared_secondary_attack_provider``, ``shared_block_provider``,
+    ``shared_dodge_provider``)."""
     from ..atom_bindings import runtime_provider
     from ..micro.controller import provides_contract
 

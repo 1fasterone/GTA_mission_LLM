@@ -82,10 +82,10 @@ GUARD_PROPERTY = "public float GuardFraction => _isBlocking ? Mathf.Clamp01(bloc
 HELD = "(Time.time < _blockUntil || Time.frameCount - _lastBlockFrame <= 1);"
 ABSORB_LINE = "amount *= 1f - Mathf.Clamp01(ReadGuard?.Invoke() ?? 0f);"
 HEALTH_TEMPLATE = "templates/unity/micro/health/Health.cs.j2"
-# The R4 queue after Block: still registered with no lowerer.
-STILL_DESCRIPTIVE = ("Dodge", "Grab", "Interact", "UseItem")
+# The R4 queue after Block and Dodge: still registered with no lowerer.
+STILL_DESCRIPTIVE = ("Grab", "Interact", "UseItem")
 OTHER_PROVIDER_ATOMS = ("Shoot", "Reload", "CycleWeapon", "ThrowGrenade", "MeleeAttack",
-                        "PrimaryAttack", "SecondaryAttack")
+                        "PrimaryAttack", "SecondaryAttack", "Dodge")
 
 
 def _schema_for(variant: str, abilities: list[str] | None = None,
@@ -227,7 +227,7 @@ def test_the_step_3_prompt_says_the_flag_is_read_only():
     extra_* bodies may reference. It still names _isBlocking, which now only
     reads the gate's guard, and says so."""
     assert "_isBlocking (read-only: whether the guard is up)" in SCHEMA_PROMPT
-    assert "For fighting: _isDodging, _isInvincible," in SCHEMA_PROMPT
+    assert "For fighting: _isDodging (read-only: whether a dodge is under way)," in SCHEMA_PROMPT
 
 
 @pytest.mark.parametrize("authored", [
@@ -322,7 +322,7 @@ def test_a_blocker_with_no_health_on_its_target_is_reported(tmp_path, capsys):
 # ── the provider contract registry ────────────────────────────────────────────
 
 def test_block_routes_through_its_own_contract():
-    assert provider_contracts.CONTRACTS[-1] is provider_contracts.BLOCK
+    assert provider_contracts.CONTRACTS[5] is provider_contracts.BLOCK
     assert provider_contracts.contract_for_atom("Block") is provider_contracts.BLOCK
     assert (provider_contracts.contract_for_atom("SecondaryAttack")
             is provider_contracts.SECONDARY_ATTACK)
@@ -705,17 +705,17 @@ def test_the_committed_inventories_carry_the_block_route():
     row = _row(inventory, "unity:AtomDef:Block")
     assert row["classification"] == "connected_and_owned"
     assert row["mode"] == "shared_block_provider"
-    assert inventory["summary"] == {"connected_and_owned": 12, "retired": 1}
+    assert inventory["summary"] == {"connected_and_owned": 13, "retired": 1}
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 17, "executable": 79}
+    assert support["summary"]["unity"] == {"descriptive": 16, "executable": 80}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
     for atom in (*OTHER_PROVIDER_ATOMS, "Block"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 17
+    assert len(remaining) == 16
     for atom in STILL_DESCRIPTIVE:
         assert f"unity:{atom}" in remaining
 

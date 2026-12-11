@@ -27,7 +27,7 @@ using {{ u }};
 {% endfor %}
 
 /// <summary>{{ s.description }}</summary>
-public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}{% if "secondary_attack" in s.abilities %}, ISecondaryAttackProvider{% endif %}{% if "block" in s.abilities %}, IBlockProvider{% endif %}
+public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}, IVehicleState{% endif %}{% if variant == "climbing" %}, IClimbingState{% endif %}{% if "shoot" in s.abilities %}, IFiringProvider{% endif %}{% if "throw_grenade" in s.abilities %}, IGrenadeProvider{% endif %}{% if "melee_attack" in s.abilities %}, IMeleeProvider{% endif %}{% if "primary_attack" in s.abilities %}, IPrimaryAttackProvider{% endif %}{% if "secondary_attack" in s.abilities %}, ISecondaryAttackProvider{% endif %}{% if "block" in s.abilities %}, IBlockProvider{% endif %}{% if "dodge" in s.abilities %}, IDodgeProvider{% endif %}
 {
     public System.Func<string, float> ReadStat;
     // ═══ MOVEMENT ════════════════════════════════════════════════════════════
@@ -333,6 +333,10 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% elif variant == "aircraft" %}
     private Rigidbody _rb;
     private float _throttle = 0.3f;
+{% if "dodge" in s.abilities %}
+    // The roll input this frame: an aircraft dodge jinks toward that side.
+    private float _rollInput;
+{% endif %}
 {% else %}
     private CharacterController _cc;
     private Vector3 _velocity;
@@ -367,7 +371,19 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     private float _boostTimer;
     private float _boostCooldownTimer;
 {% endif %}
-{% if "dash" in s.abilities or "dodge" in s.abilities %}
+{% if "dodge" in s.abilities %}
+    // The dodge (IDodgeProvider). Only TryDodge() writes these: when the last
+    // dodge began (its cooldown runs from there), when it ends (its movement
+    // or its i-frames, whichever is longer) and when its i-frames end. They
+    // expire on their own, so a dodge whose routine was stopped (the object
+    // disabled mid-dodge) never leaves the actor dodging or invincible.
+    private float _lastDodgeTime   = float.NegativeInfinity;
+    private float _dodgeUntil      = float.NegativeInfinity;
+    private float _invincibleUntil = float.NegativeInfinity;
+    // Whether a dodge is under way. Read only, so the gate stays the one place
+    // that starts one; authored code reads it as it read the field it replaced.
+    private bool  _isDodging => Time.time < _dodgeUntil;
+{% elif "dash" in s.abilities %}
     private float _dashCooldownTimer;
     private bool  _isDodging;
 {% endif %}
@@ -451,7 +467,12 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     // that raises it; authored code reads it as it read the field it replaced.
     private bool  _isBlocking => {% if "dash" in s.abilities or "dodge" in s.abilities %}!_isDodging && {% endif %}(Time.time < _blockUntil || Time.frameCount - _lastBlockFrame <= 1);
 {% endif %}
-{% if "dash" in s.abilities or "dodge" in s.abilities %}
+{% if "dodge" in s.abilities %}
+    // Whether the dodge's i-frames are running. Read only, like _isDodging: a
+    // Health on this object reads it (IDodgeProvider.IsInvincible, through
+    // ReadInvincible) and refuses a hit while it is true.
+    private bool  _isInvincible => Time.time < _invincibleUntil;
+{% elif "dash" in s.abilities %}
     private bool  _isInvincible;
 {% endif %}
 {% if "grab" in s.abilities %}
@@ -542,6 +563,11 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% endif %}
 {% if "dash" in s.abilities or "dodge" in s.abilities %}
     public bool IsInvincible => _isInvincible;
+{% endif %}
+{% if "dodge" in s.abilities %}
+    /// <summary>Whether a dodge is under way (IDodgeProvider): a Dodge atom's
+    /// step waits on it.</summary>
+    public bool IsDodging => _isDodging;
 {% endif %}
 {% if "aim_down_sights" in s.abilities %}
     public bool IsAiming => _isAiming;
@@ -956,6 +982,9 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         bool throtUp     = Input.GetKey(KeyCode.LeftShift);
         bool throtDown   = Input.GetKey(KeyCode.LeftControl);
 {% endif %}
+{% if "dodge" in s.abilities %}
+        _rollInput = rollInput;
+{% endif %}
         _throttle = Mathf.Clamp01(_throttle + (throtUp ? 1f : throtDown ? -1f : 0f) * throttleRate * Time.deltaTime);
         transform.Rotate(
             pitchInput * pitchSpeed * Time.deltaTime,
@@ -1218,8 +1247,8 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
         if (blockHeld) TryBlock(0f);
 {% endif %}
 {% if "dodge" in s.abilities %}
-        if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
-        if (dodgeDown && _dashCooldownTimer <= 0f && !_isDodging) StartCoroutine(DodgeRoutine());
+        // Dodge input asks the same gate the Dodge atom does (IDodgeProvider).
+        if (dodgeDown) TryDodge();
 {% elif "dash" in s.abilities %}
         if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
         if (dodgeDown && _dashCooldownTimer <= 0f && !_isDodging) StartCoroutine(DashRoutine());
@@ -2359,34 +2388,73 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
     }
 {% endif %}
 {% if "dodge" in s.abilities %}
+
+    /// <summary>The one dodge gate (IDodgeProvider). The dodge input and the
+    /// Dodge atom both call it. It refuses a dodge already under way, then one
+    /// inside the cooldown since the last began; otherwise it starts the
+    /// dodge's window and its i-frames and moves the body. It is the only
+    /// caller of DodgeRoutine().</summary>
+    public DodgeResult TryDodge()
+    {
+        if (_isDodging) return DodgeResult.Dodging;
+        if (Time.time < _lastDodgeTime + dashCooldown) return DodgeResult.CoolingDown;
+        _lastDodgeTime   = Time.time;
+        _dodgeUntil      = Time.time + Mathf.Max(dashDuration, dashIFrames);
+        _invincibleUntil = Time.time + dashIFrames;
+        StartCoroutine(DodgeRoutine());
+        return DodgeResult.Started;
+    }
+
+    /// <summary>The body's half of a dodge: it moves dashForce m/s for
+    /// dashDuration seconds. The window and the i-frames are the gate's
+    /// timestamps, not this routine's. Only TryDodge() starts it.</summary>
     private IEnumerator DodgeRoutine()
     {
-        _isDodging      = true;
-        _isInvincible   = true;
-        _dashCooldownTimer = dashCooldown;
 {% if variant.startswith("2d_") %}
         Vector2 dir2 = new Vector2(_moveInput.x, 0f);
         if (dir2.sqrMagnitude < 0.01f) dir2 = new Vector2({{ "_facing" if variant == "2d_fighting" else "1f" }}, 0f);
         dir2.Normalize();
+        // A Rigidbody2D moves on the physics step: one MovePosition per step,
+        // each a step's worth, so the dodge covers the same ground at any
+        // frame rate (calls between two steps would keep only the last).
+        var step = new WaitForFixedUpdate();
+        float elapsed = 0f;
+        while (elapsed < dashDuration)
+        {
+            if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * Time.fixedDeltaTime);
+            yield return step;
+            elapsed += Time.fixedDeltaTime;
+        }
+{% elif variant == "aircraft" %}
+        // An aircraft has no move input: it jinks sideways, toward the side
+        // its roll input leans (right when level).
+        Vector3 dir = _rollInput < 0f ? -transform.right : transform.right;
+        // Its body is dynamic, so the jink is a velocity, not a move: held
+        // along dir on every physics step, so the solver carries the body
+        // (and its collisions) dashForce m/s at any frame rate, then taken
+        // back off, leaving the speed along dir what it was before.
+        var step = new WaitForFixedUpdate();
+        float before = _rb != null ? Vector3.Dot(_rb.linearVelocity, dir) : 0f;
+        float elapsed = 0f;
+        while (elapsed < dashDuration)
+        {
+            if (_rb != null) _rb.linearVelocity += dir * (dashForce - Vector3.Dot(_rb.linearVelocity, dir));
+            yield return step;
+            elapsed += Time.fixedDeltaTime;
+        }
+        if (_rb != null) _rb.linearVelocity += dir * (before - Vector3.Dot(_rb.linearVelocity, dir));
 {% else %}
         Vector3 dir = (transform.right * _moveInput.x + transform.forward * _moveInput.y);
         if (dir.sqrMagnitude < 0.01f) dir = -transform.forward;
         dir.Normalize();
-{% endif %}
         float elapsed = 0f;
         while (elapsed < dashDuration)
         {
-{% if variant.startswith("2d_") %}
-            if (_rb != null) _rb.MovePosition(_rb.position + dir2 * dashForce * Time.deltaTime);
-{% else %}
             if (_cc != null) _cc.Move(dir * dashForce * Time.deltaTime);
-{% endif %}
             elapsed += Time.deltaTime;
             yield return null;
         }
-        yield return new WaitForSeconds(Mathf.Max(0f, dashIFrames - dashDuration));
-        _isInvincible = false;
-        _isDodging    = false;
+{% endif %}
     }
 {% elif "dash" in s.abilities %}
     private IEnumerator DashRoutine()

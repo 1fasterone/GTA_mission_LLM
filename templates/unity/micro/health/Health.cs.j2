@@ -15,6 +15,10 @@ public class {{ s.name }} : MonoBehaviour
     /// now (0..1). GameContext points it at a block provider's GuardFraction
     /// when one shares this object; unset, nothing is absorbed.</summary>
     public System.Func<float> ReadGuard;
+    /// <summary>Whether a dodge's i-frames on this object are running now.
+    /// GameContext points it at a dodge provider's IsInvincible when one shares
+    /// this object; unset, nothing is refused.</summary>
+    public System.Func<bool> ReadInvincible;
 {{ inject.extensions_fields(s) }}
     [SerializeField] private float maxHealth   = {{ "%.1f"|format(s.max_health) }}f;
     [SerializeField] private float startHealth = {{ "%.1f"|format(s.start_health) }}f;
@@ -100,6 +104,9 @@ public class {{ s.name }} : MonoBehaviour
 
     public void TakeDamage(float amount)
     {
+        // Running i-frames refuse the hit before anything else sees it: no
+        // damage, no hurt, and no invulnerability window spent on it.
+        if (ReadInvincible?.Invoke() == true) return;
         amount /= Mathf.Max(0.01f, 1f + (ReadStat?.Invoke("armor") ?? 0f));
         // A raised guard absorbs its fraction of the hit. A full guard leaves
         // nothing, so the hit is refused below like any other empty hit: no

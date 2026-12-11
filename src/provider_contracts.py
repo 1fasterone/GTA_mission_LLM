@@ -2,7 +2,7 @@
 
 R3 (S5) introduced one contract, ``IFiringProvider``; R4 (S6) adds
 ``IGrenadeProvider``, ``IMeleeProvider``, ``IPrimaryAttackProvider``,
-``ISecondaryAttackProvider`` and ``IBlockProvider``. Each
+``ISecondaryAttackProvider``, ``IBlockProvider`` and ``IDodgeProvider``. Each
 contract follows the controller ability whose section owns its state, and
 each atom lowered through a contract emits exactly one resolver call that
 reaches exactly one gate. The consumers loop over
@@ -19,8 +19,8 @@ reaches exactly one gate. The consumers loop over
 The names themselves live in one small module per contract
 (``src/firing_provider.py``, ``src/grenade_provider.py``,
 ``src/melee_provider.py``, ``src/primary_attack_provider.py``,
-``src/secondary_attack_provider.py``, ``src/block_provider.py``), which import
-nothing.
+``src/secondary_attack_provider.py``, ``src/block_provider.py``,
+``src/dodge_provider.py``), which import nothing.
 
 An atom's call is the resolver call up to its arguments: every call but
 ``BlockProviders.BlockPlayer(`` takes none, so it ends in ``()``; Block's
@@ -32,6 +32,7 @@ from typing import Mapping, NamedTuple, Optional
 
 from . import (
     block_provider,
+    dodge_provider,
     firing_provider,
     grenade_provider,
     melee_provider,
@@ -141,8 +142,21 @@ BLOCK = ProviderContract(
     remedy=block_provider.REMEDY,
     mode="shared_block_provider",
 )
+DODGE = ProviderContract(
+    contract=dodge_provider.CONTRACT,
+    host=dodge_provider.HOST,
+    host_target=dodge_provider.HOST_TARGET,
+    ability=dodge_provider.ABILITY,
+    atom_calls=dodge_provider.ATOM_CALLS,
+    atom_gates=dodge_provider.ATOM_GATES,
+    template=dodge_provider.TEMPLATE,
+    project_template=dodge_provider.PROJECT_TEMPLATE,
+    script=dodge_provider.SCRIPT,
+    remedy=dodge_provider.REMEDY,
+    mode="shared_dodge_provider",
+)
 CONTRACTS: tuple[ProviderContract, ...] = (FIRING, GRENADE, MELEE, PRIMARY_ATTACK,
-                                           SECONDARY_ATTACK, BLOCK)
+                                           SECONDARY_ATTACK, BLOCK, DODGE)
 
 
 def contract_for_atom(atom: str) -> Optional[ProviderContract]:

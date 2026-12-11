@@ -352,20 +352,24 @@ CONTROLLER_ATOMS: list[AtomDef] = [
                       description="Seconds the guard is held (0: through the next frame)"),
         ],
     ),
+    # R4 (S6): Dodge dodges once through the Player's dodge provider
+    # (IDodgeProvider.TryDodge, src/dodge_provider.py), the same gate the Q key
+    # calls, and a Health on the Player refuses hits while the dodge's
+    # i-frames run. The controller owns the dodge's force, window, cooldown
+    # and i-frames (dashForce, dashDuration, dashCooldown, dashIFrames), so the
+    # atom takes no params: here they could only be ignored or become a second
+    # cooldown. Its step lasts as long as the dodge it started.
     AtomDef(
         name="Dodge",
         category="controller",
-        description="Quick invincible sidestep in the move direction (Q or double-tap dir).",
-        duration="duration_param",
-        side_effects=["position", "animation"],
+        description=("Dodge once in the move direction through the Player's dodge provider "
+                     "(the same gate as Q), so its Health refuses hits while the dodge's "
+                     "i-frames run; a refusal names its reason."),
+        duration="until_complete",
+        side_effects=["position", "invincibility"],
         aliases=["dodge", "evade", "sidestep", "roll_evade"],
         engines=["unity"],
-        params=[
-            AtomParam(name="force",    type="float", default=12.0, description="Impulse in dodge direction"),
-            AtomParam(name="duration", type="float", default=0.2,  description="Dodge window in seconds"),
-            AtomParam(name="cooldown", type="float", default=1.0,  description="Cooldown before next dodge"),
-            AtomParam(name="i_frames", type="float", default=0.15, description="Invincibility window in seconds"),
-        ],
+        params=[],
     ),
     AtomDef(
         name="Grab",

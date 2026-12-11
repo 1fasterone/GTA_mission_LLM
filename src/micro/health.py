@@ -108,8 +108,9 @@ class HealthPipeline(UnityMicroPipeline):
     _RESERVED_FIELD_NAMES = {
         "maxhealth", "starthealth", "regenrate", "regendelay", "shield", "armor",
         "lives", "invulntime", "_current", "_shield", "_lives", "_lasthit", "_invuln",
-        # The guard delegate GameContext wires to a block provider (R4, S6).
-        "readguard",
+        # The guard delegate GameContext wires to a block provider, and the
+        # i-frames delegate it wires to a dodge provider (R4, S6).
+        "readguard", "readinvincible",
     }
     _TEMPLATE_USINGS = {"UnityEngine", "System"}
 

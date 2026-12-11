@@ -9,10 +9,12 @@ the MeleeAttack atom and the melee input share the melee provider's gate in
 every variant that implements that one, the PrimaryAttack atom and the punch
 input share the primary-attack provider's gate in every variant that
 implements that one, the SecondaryAttack atom and the kick input share the
-secondary-attack provider's gate in every variant that implements that one, and
+secondary-attack provider's gate in every variant that implements that one,
 the Block atom and the held block input share the block provider's gate in
 every variant that implements that one, the guard reaching the Player's Health
-through the GameContext bridge.
+through the GameContext bridge, and the Dodge atom and the dodge input share
+the dodge provider's gate in every variant that implements that one, its
+i-frames reaching the Player's Health through another GameContext bridge.
 
 Every C# file written here comes from a production emitter:
 
@@ -39,26 +41,32 @@ Every C# file written here comes from a production emitter:
   ``MicroComposer.compose`` with the ``block`` ability alone, the
   ``BlockProvider`` it emits, and one ``GuardDodger`` with ``block`` and
   ``dodge`` for the mid-dodge refusal;
+- one R4 dodger per dodge variant (``dodge_variants()``), each from
+  ``MicroComposer.compose`` with the ``dodge`` ability alone, and the
+  ``DodgeProvider`` it emits;
 - the ``GuardHealth`` health micro and the ``GameContext`` whose "Block guard"
   bridge points each ``GuardHealth.ReadGuard`` at the block provider on its own
-  object, from one ``MicroComposer.compose`` of a blocker and that health on
-  the player target;
+  object and whose "Dodge i-frames" bridge points each
+  ``GuardHealth.ReadInvincible`` at the dodge provider on its own object, from
+  one ``MicroComposer.compose`` of the ``GuardDodger`` and that health on the
+  player target;
 - the ``IInputReader`` interface the controllers read, copied verbatim from the
   real input micro's emission;
 - ``IClimbingState``, rendered from the project generator's own template (the
   project generator, not the micro, emits it beside a climbing controller);
 - the ``GameSequencer``, ``ArmoryBehavior``, ``ArsenalBehavior``,
   ``DepotBehavior``, ``DojoBehavior``, ``GymBehavior``, ``MatBehavior``,
-  ``RampartBehavior`` and ``CoinBehavior`` that ``UnityProjectGenerator``
-  renders for a schema whose
+  ``RampartBehavior``, ``FeintBehavior`` and ``CoinBehavior`` that
+  ``UnityProjectGenerator`` renders for a schema whose
   ``atoms`` is ``[Shoot]``, whose ``Armory`` entity's ``atoms`` is ``[Reload,
   Despawn self]``, whose ``Arsenal`` entity's ``atoms`` is ``[CycleWeapon,
   Despawn self]``, whose ``Depot`` entity's ``atoms`` is ``[ThrowGrenade,
   Despawn self]``, whose ``Dojo`` entity's ``atoms`` is ``[MeleeAttack,
   Despawn self]``, whose ``Gym`` entity's ``atoms`` is ``[PrimaryAttack,
   Despawn self]``, whose ``Mat`` entity's ``atoms`` is ``[SecondaryAttack,
-  Despawn self]`` and whose ``Rampart`` entity's ``atoms`` is ``[Block 0.5 s,
-  Despawn self]`` (all spawn triggers), and whose ``Coin``
+  Despawn self]``, whose ``Rampart`` entity's ``atoms`` is ``[Block 0.5 s,
+  Despawn self]`` and whose ``Feint`` entity's ``atoms`` is ``[Dodge, Despawn
+  self]`` (all spawn triggers), and whose ``Coin``
   entity's ``atoms`` is the canned ``collect`` sequence (a ``player_contact``
   trigger, ``behavior_map.behavior_trigger``).
 
@@ -81,6 +89,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 from src import (  # noqa: E402
     block_provider,
+    dodge_provider,
     firing_provider,
     grenade_provider,
     melee_provider,
@@ -216,14 +225,23 @@ BLOCK_OPTIONS = {
     "abilities": ["block"],
 }
 # The one blocker that can dodge, for the Dodging refusal: the guard stays down
-# mid-dodge, whether it was raised before the dodge or asked for during it.
+# mid-dodge, whether it was raised before the dodge or asked for during it. Its
+# composition also gives the acceptance GameContext both Health bridges.
 GUARD_DODGER = "GuardDodger"
 GUARD_DODGER_OPTIONS = {
     "input_backend": "legacy",
     "abilities": ["block", "dodge"],
 }
-# The Player's Health the guard reaches. No invulnerability window, so every
-# hit the test deals counts; the schema's 100 HP otherwise.
+# R4 (S6) dodgers: the dodge ability alone, so each proves the dodge contract
+# stands without an attack or a guard. The schema defaults (12 m/s, a 1 s
+# cooldown, 0.15 s of i-frames) and the template's 0.15 s window are what the
+# test asserts.
+DODGE_OPTIONS = {
+    "input_backend": "legacy",
+    "abilities": ["dodge"],
+}
+# The Player's Health the guard and the i-frames reach. No invulnerability
+# window, so every hit the test deals counts; the schema's 100 HP otherwise.
 GUARD_HEALTH = Subsystem(kind="health", variant="simple", target="player",
                          name="GuardHealth", options={"invuln_time": 0.0})
 # The entity whose atoms route hosts the lowered Block atom: the guard for
@@ -232,6 +250,12 @@ GUARD_HEALTH = Subsystem(kind="health", variant="simple", target="player",
 BLOCK_ENTITY = "Rampart"
 BLOCK_SECONDS = 0.5
 BLOCK_ENTITY_ATOMS = [AtomInvocation(atom="Block", args={"duration": BLOCK_SECONDS}),
+                      AtomInvocation(atom="Despawn", args={"entity": "self"})]
+# The entity whose atoms route hosts the lowered Dodge atom: one dodge, then
+# Despawn of itself, so EntityBehavior runs it once. The Dodge step lasts as
+# long as the dodge it started, so the host outlives it.
+DODGE_ENTITY = "Feint"
+DODGE_ENTITY_ATOMS = [AtomInvocation(atom="Dodge"),
                       AtomInvocation(atom="Despawn", args={"entity": "self"})]
 # The entity whose atoms route hosts the lowered Reload atom. Its sequence
 # ends in Despawn of itself, so EntityBehavior runs it exactly once; a
@@ -334,6 +358,11 @@ def block_variants() -> list[str]:
     return _provider_variants(provider_contracts.BLOCK, BLOCK_OPTIONS["abilities"])
 
 
+def dodge_variants() -> list[str]:
+    """Every variant that implements the dodge provider with the dodgers' abilities."""
+    return _provider_variants(provider_contracts.DODGE, DODGE_OPTIONS["abilities"])
+
+
 def _pascal(variant: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in variant.split("_"))
 
@@ -366,6 +395,11 @@ def primary_puncher_name(variant: str) -> str:
 def secondary_kicker_name(variant: str) -> str:
     """The class name of a variant's kicker (``2d_platformer`` -> ``Kick2dPlatformer``)."""
     return "Kick" + _pascal(variant)
+
+
+def dodge_dodger_name(variant: str) -> str:
+    """The class name of a variant's dodger (``2d_platformer`` -> ``Dodge2dPlatformer``)."""
+    return "Dodge" + _pascal(variant)
 
 
 def block_blocker_name(variant: str) -> str:
@@ -408,32 +442,43 @@ def _block_subsystem(variant: str) -> Subsystem:
                      name=block_blocker_name(variant), options=deepcopy(BLOCK_OPTIONS))
 
 
+def _dodge_subsystem(variant: str) -> Subsystem:
+    return Subsystem(kind="controller", variant=variant, target="player",
+                     name=dodge_dodger_name(variant), options=deepcopy(DODGE_OPTIONS))
+
+
 def _guard_dodger_subsystem() -> Subsystem:
     return Subsystem(kind="controller", variant=block_variants()[0], target="player",
                      name=GUARD_DODGER, options=deepcopy(GUARD_DODGER_OPTIONS))
 
 
-def _guard_sources(staging: Path) -> dict[str, str]:
-    """GuardHealth.cs and the GameContext.cs whose bridge wires its guard.
+def _health_sources(staging: Path) -> dict[str, str]:
+    """GuardHealth.cs and the GameContext.cs whose bridges wire its guard and its i-frames.
 
-    Composed with the first blocker on the player target, exactly as a run
-    composes a fighter and its health. The bridge names the health class and
-    the contract, never a controller class, so this one GameContext serves
-    every blocker the test puts beside a GuardHealth.
+    Composed with the GuardDodger (block and dodge) on the player target,
+    exactly as a run composes a fighter and its health, so the one GameContext
+    carries both bridges. Each names the health class and a contract, never a
+    controller class, so it serves every blocker and every dodger the tests put
+    beside a GuardHealth, and wires nothing where the contract is absent.
     """
-    blocker = _block_subsystem(block_variants()[0])
-    MicroComposer(PROJECT).compose([blocker, GUARD_HEALTH], staging)
+    MicroComposer(PROJECT).compose([_guard_dodger_subsystem(), GUARD_HEALTH], staging)
     micros = staging / "Micros"
     health = (micros / "health" / "Scripts" / f"{GUARD_HEALTH.name}.cs").read_text(encoding="utf-8")
     context = (micros / "context" / "Scripts" / "GameContext.cs").read_text(encoding="utf-8")
-    bridge = (f"var __guard = __guarded.GetComponent<{block_provider.CONTRACT}>();",
-              f"__guarded.{block_provider.GUARD_READER} = () => "
-              f"__guard.{block_provider.GUARD_PROPERTY};")
-    if (f"FindObjectsByType<{GUARD_HEALTH.name}>" not in context
-            or not all(line in context for line in bridge)):
-        raise RuntimeError("the composed GameContext does not wire the guard to GuardHealth")
-    if f"public System.Func<float> {block_provider.GUARD_READER};" not in health:
-        raise RuntimeError(f"{GUARD_HEALTH.name} declares no {block_provider.GUARD_READER}")
+    guard = (f"var __guard = __guarded.GetComponent<{block_provider.CONTRACT}>();",
+             f"__guarded.{block_provider.GUARD_READER} = () => "
+             f"__guard.{block_provider.GUARD_PROPERTY};")
+    i_frames = (f"var __dodge = __evader.GetComponent<{dodge_provider.CONTRACT}>();",
+                f"__evader.{dodge_provider.INVINCIBLE_READER} = () => "
+                f"__dodge.{dodge_provider.INVINCIBLE_PROPERTY};")
+    if (context.count(f"FindObjectsByType<{GUARD_HEALTH.name}>") != 2
+            or not all(line in context for line in (*guard, *i_frames))):
+        raise RuntimeError("the composed GameContext does not wire the guard and the i-frames "
+                           "to GuardHealth")
+    for declaration in (f"public System.Func<float> {block_provider.GUARD_READER};",
+                        f"public System.Func<bool> {dodge_provider.INVINCIBLE_READER};"):
+        if declaration not in health:
+            raise RuntimeError(f"{GUARD_HEALTH.name} lacks {declaration}")
     return {f"{GUARD_HEALTH.name}.cs": health, "GameContext.cs": context}
 
 
@@ -471,7 +516,8 @@ def emit(project_path: Path) -> dict[str, str]:
                    *(_primary_subsystem(variant) for variant in primary_variants()),
                    *(_secondary_subsystem(variant) for variant in secondary_variants()),
                    *(_block_subsystem(variant) for variant in block_variants()),
-                   _guard_dodger_subsystem()]
+                   _guard_dodger_subsystem(),
+                   *(_dodge_subsystem(variant) for variant in dodge_variants())]
     with tempfile.TemporaryDirectory(prefix="firing-provider-") as temp_dir:
         for index, subsystem in enumerate(controllers):
             sources, units = _compose(subsystem, Path(temp_dir) / f"c{index}" / "Assets")
@@ -488,7 +534,7 @@ def emit(project_path: Path) -> dict[str, str]:
                     # mean the acceptance compiled one and not another.
                     raise RuntimeError(f"controllers emitted different {name}")
         reader, _ = _compose(INPUT, Path(temp_dir) / "input" / "Assets")
-        written.update(_guard_sources(Path(temp_dir) / "guard" / "Assets"))
+        written.update(_health_sources(Path(temp_dir) / "health" / "Assets"))
 
     written.update(shared)
     if firing_provider.SCRIPT not in written:
@@ -504,9 +550,11 @@ def emit(project_path: Path) -> dict[str, str]:
         raise RuntimeError("the kickers emitted no secondary-attack contract")
     if block_provider.SCRIPT not in written:
         raise RuntimeError("the blockers emitted no block contract")
-    dodger = next(unit for unit in controller_units if unit.class_name == GUARD_DODGER)
-    if not {"block", "dodge"} <= set(dodger.abilities):
-        raise RuntimeError(f"{GUARD_DODGER} lost block or dodge: {dodger.abilities}")
+    if dodge_provider.SCRIPT not in written:
+        raise RuntimeError("the dodgers emitted no dodge contract")
+    guard_dodger = next(unit for unit in controller_units if unit.class_name == GUARD_DODGER)
+    if not {"block", "dodge"} <= set(guard_dodger.abilities):
+        raise RuntimeError(f"{GUARD_DODGER} lost block or dodge: {guard_dodger.abilities}")
     interface = next((m.group(0) for source in reader.values()
                       if (m := _INTERFACE.search(source))), None)
     if interface is None:
@@ -540,12 +588,15 @@ def emit(project_path: Path) -> dict[str, str]:
                                               atoms=list(SECONDARY_ENTITY_ATOMS)),
                                    EntitySpec(name=BLOCK_ENTITY, kind="prop", count=1,
                                               atoms=list(BLOCK_ENTITY_ATOMS)),
+                                   EntitySpec(name=DODGE_ENTITY, kind="prop", count=1,
+                                              atoms=list(DODGE_ENTITY_ATOMS)),
                                    EntitySpec(name=CONTACT_ENTITY, kind="pickup", count=1,
                                               atoms=list(CONTACT_ENTITY_ATOMS))])
     # The hit-scan shooter implements the firing contract, the first grenade
     # thrower the grenade contract, the first melee attacker the melee
-    # contract, the first puncher the primary-attack contract and the first
-    # kicker the secondary-attack contract; each atom binds to its own
+    # contract, the first puncher the primary-attack contract, the first kicker
+    # the secondary-attack contract, the first blocker the block contract and
+    # the first dodger the dodge contract; each atom binds to its own
     # contract's one.
     grenade_thrower = grenade_shooter_name(grenade_variants()[0])
     grenade_unit = next(unit for unit in controller_units
@@ -559,9 +610,12 @@ def emit(project_path: Path) -> dict[str, str]:
     secondary_unit = next(unit for unit in controller_units if unit.class_name == kicker)
     blocker = block_blocker_name(block_variants()[0])
     block_unit = next(unit for unit in controller_units if unit.class_name == blocker)
+    dodger = dodge_dodger_name(dodge_variants()[0])
+    dodge_unit = next(unit for unit in controller_units if unit.class_name == dodger)
     files = generator.generate(schema, {},
                                composed_units=[controller_units[0], grenade_unit, melee_unit,
-                                               primary_unit, secondary_unit, block_unit])
+                                               primary_unit, secondary_unit, block_unit,
+                                               dodge_unit])
     for source, atom, implementer in (
             ("atoms", "Shoot", HITSCAN.name),
             (f"entities[{RELOAD_ENTITY}].atoms", "Reload", HITSCAN.name),
@@ -570,7 +624,8 @@ def emit(project_path: Path) -> dict[str, str]:
             (f"entities[{MELEE_ENTITY}].atoms", "MeleeAttack", melee_attacker),
             (f"entities[{PRIMARY_ENTITY}].atoms", "PrimaryAttack", puncher),
             (f"entities[{SECONDARY_ENTITY}].atoms", "SecondaryAttack", kicker),
-            (f"entities[{BLOCK_ENTITY}].atoms", "Block", blocker)):
+            (f"entities[{BLOCK_ENTITY}].atoms", "Block", blocker),
+            (f"entities[{DODGE_ENTITY}].atoms", "Dodge", dodger)):
         route = generator.last_atom_bindings.route(source)
         binding = route.atoms[0] if route is not None and route.atoms else None
         if (binding is None or binding.atom != atom or binding.runtime_provider is None
@@ -587,7 +642,8 @@ def emit(project_path: Path) -> dict[str, str]:
                                 (MELEE_ENTITY, MELEE_ENTITY_ATOMS, "MeleeAttack"),
                                 (PRIMARY_ENTITY, PRIMARY_ENTITY_ATOMS, "PrimaryAttack"),
                                 (SECONDARY_ENTITY, SECONDARY_ENTITY_ATOMS, "SecondaryAttack"),
-                                (BLOCK_ENTITY, BLOCK_ENTITY_ATOMS, "Block")):
+                                (BLOCK_ENTITY, BLOCK_ENTITY_ATOMS, "Block"),
+                                (DODGE_ENTITY, DODGE_ENTITY_ATOMS, "Dodge")):
         behavior = entity_behavior_class_name(entity)
         behavior_source = files[f"{PROJECT}/Assets/Scripts/{behavior}.cs"]
         contract = provider_contracts.contract_for_atom(atom)
@@ -635,8 +691,9 @@ def main() -> int:
     # GRENADE_PROVIDER_VARIANT_PASS per grenade thrower, one
     # MELEE_PROVIDER_VARIANT_PASS per melee attacker, one
     # PRIMARY_ATTACK_PROVIDER_VARIANT_PASS per puncher, one
-    # SECONDARY_ATTACK_PROVIDER_VARIANT_PASS per kicker and one
-    # BLOCK_PROVIDER_VARIANT_PASS per blocker named here.
+    # SECONDARY_ATTACK_PROVIDER_VARIANT_PASS per kicker, one
+    # BLOCK_PROVIDER_VARIANT_PASS per blocker and one DODGE_PROVIDER_VARIANT_PASS
+    # per dodger named here.
     print("reload_shooters=" + ",".join(reload_shooter_name(v) for v in reload_variants()))
     print("cycle_shooters=" + ",".join(cycle_shooter_name(v) for v in cycle_variants()))
     print("grenade_shooters=" + ",".join(grenade_shooter_name(v) for v in grenade_variants()))
@@ -645,6 +702,7 @@ def main() -> int:
     print("secondary_kickers=" + ",".join(secondary_kicker_name(v)
                                           for v in secondary_variants()))
     print("block_blockers=" + ",".join(block_blocker_name(v) for v in block_variants()))
+    print("dodge_dodgers=" + ",".join(dodge_dodger_name(v) for v in dodge_variants()))
     return 0
 
 

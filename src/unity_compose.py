@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from rich.console import Console
 
-from . import block_provider, provider_contracts
+from . import block_provider, dodge_provider, provider_contracts
 from .micro import REGISTRY
 from .micro.controller import provides_contract
 from .micro_pipeline import to_pascal
@@ -1594,6 +1594,42 @@ class MicroComposer:
                     f"    var __guard = __guarded.GetComponent<{block_provider.CONTRACT}>();\n"
                     f"    if (__guard != null) __guarded.{block_provider.GUARD_READER} = "
                     f"() => __guard.{block_provider.GUARD_PROPERTY};\n"
+                    "}"
+                ),
+            })
+
+        # Dodge i-frames -> Health (micro -> micro, per actor; R4, S6). A
+        # controller with the dodge ability implements IDodgeProvider
+        # (src/dodge_provider.py); a Health on the same object refuses a hit
+        # while its IsInvincible holds, through ReadInvincible. Before R4
+        # nothing read the i-frames, so a dodge refused no hit. Paired per
+        # GameObject like the guard, so one dodger's i-frames never shield
+        # another actor; IDodgeProvider exists in the project only when a
+        # dodger is composed (the controller micro emits it).
+        dodgers = [u for u in real_units if u.kind == "controller"
+                   and provides_contract(provider_contracts.DODGE,
+                                         list(u.abilities or []), u.variant)]
+        for dodger in dodgers:
+            if not any(u.kind == "health" and u.target == dodger.target for u in real_units):
+                console.print(
+                    f"  [yellow]WARN[/] \\[compose.dodge] {dodger.class_name} dodges on "
+                    f"target '{dodger.target}', but no Health is composed there, so its "
+                    "i-frames refuse nothing. Remedy: compose a health micro on target "
+                    f"'{dodger.target}'.")
+        dodger_targets = {u.target for u in dodgers}
+        evading = sorted({u.class_name for u in real_units
+                          if u.kind == "health" and u.target in dodger_targets})
+        for health_class in evading:
+            bridges.append({
+                "label": f"Dodge i-frames -> {health_class}.{dodge_provider.INVINCIBLE_READER} "
+                         "(micro -> micro, per actor)",
+                "snippet": (
+                    f"foreach (var __evader in FindObjectsByType<{health_class}>"
+                    "(FindObjectsInactive.Include, FindObjectsSortMode.None))\n"
+                    "{\n"
+                    f"    var __dodge = __evader.GetComponent<{dodge_provider.CONTRACT}>();\n"
+                    f"    if (__dodge != null) __evader.{dodge_provider.INVINCIBLE_READER} = "
+                    f"() => __dodge.{dodge_provider.INVINCIBLE_PROPERTY};\n"
                     "}"
                 ),
             })
