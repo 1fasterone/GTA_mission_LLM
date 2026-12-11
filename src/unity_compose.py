@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from rich.console import Console
 
-from . import block_provider, dodge_provider, provider_contracts
+from . import block_provider, dash_provider, dodge_provider, provider_contracts
 from .micro import REGISTRY
 from .micro.controller import provides_contract
 from .micro_pipeline import to_pascal
@@ -1630,6 +1630,41 @@ class MicroComposer:
                     f"    var __dodge = __evader.GetComponent<{dodge_provider.CONTRACT}>();\n"
                     f"    if (__dodge != null) __evader.{dodge_provider.INVINCIBLE_READER} = "
                     f"() => __dodge.{dodge_provider.INVINCIBLE_PROPERTY};\n"
+                    "}"
+                ),
+            })
+
+        # Dash i-frames -> Health (micro -> micro, per actor; R4, S6). A
+        # controller with the dash ability and no dodge implements
+        # IDashProvider (src/dash_provider.py); one with both dashes through
+        # the dodge gate and is wired by the Dodge bridge above. A Health on
+        # the same object refuses a hit while its IsInvincible holds.
+        dashers = [u for u in real_units if u.kind == "controller"
+                   and provides_contract(provider_contracts.DASH,
+                                         list(u.abilities or []), u.variant)
+                   and not provides_contract(provider_contracts.DODGE,
+                                             list(u.abilities or []), u.variant)]
+        for dasher in dashers:
+            if not any(u.kind == "health" and u.target == dasher.target for u in real_units):
+                console.print(
+                    f"  [yellow]WARN[/] \\[compose.dash] {dasher.class_name} dashes on "
+                    f"target '{dasher.target}', but no Health is composed there, so its "
+                    "i-frames refuse nothing. Remedy: compose a health micro on target "
+                    f"'{dasher.target}'.")
+        dasher_targets = {u.target for u in dashers}
+        dashing = sorted({u.class_name for u in real_units
+                          if u.kind == "health" and u.target in dasher_targets})
+        for health_class in dashing:
+            bridges.append({
+                "label": f"Dash i-frames -> {health_class}.{dash_provider.INVINCIBLE_READER} "
+                         "(micro -> micro, per actor)",
+                "snippet": (
+                    f"foreach (var __dasher in FindObjectsByType<{health_class}>"
+                    "(FindObjectsInactive.Include, FindObjectsSortMode.None))\n"
+                    "{\n"
+                    f"    var __dash = __dasher.GetComponent<{dash_provider.CONTRACT}>();\n"
+                    f"    if (__dash != null) __dasher.{dash_provider.INVINCIBLE_READER} = "
+                    f"() => __dash.{dash_provider.INVINCIBLE_PROPERTY};\n"
                     "}"
                 ),
             })

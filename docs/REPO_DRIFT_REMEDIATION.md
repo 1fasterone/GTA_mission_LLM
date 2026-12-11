@@ -79,7 +79,7 @@ flowchart LR
 | R1 | S0 vocabulary review | Decide the four identity collisions (pause/Pause, roll_evade, thrust, kick); register or retire the six dispatch-only dialog helpers and six unregistered capability names. | Every `S0-followup-*` baseline entry closed or carries a recorded decision. |
 | R2 | S4 | Persist typed host/phase/trigger/provider bindings in schema meta with versioned replay. Attach or retire the two unattached routes (`GameSequencer`, `ControllerDefaultBehavior` companion). Validate dynamic atom references per build. | Ownership audit reports zero `connected_but_not_attached`; saved-schema replay reproduces bindings twice. |
 | R3 | S5 | Unity `Shoot` lowerer through one firing provider shared by input and atom; ammo, cooldown and failure behavior proven. Rebase or retire `codex/projectile-slice4-firearm-adapter` here. | Zero `missing_provider`; Shoot leaves the baseline; advancing Editor runtime test. |
-| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, `Block` in #333, `Dodge` in #334, 16 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Block` took a sixth contract whose guard reaches Health through a GameContext bridge; `Dodge` took a seventh whose i-frames reach Health through a second bridge, and `Dash` (which shares its key and fields) stays its own step; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
+| R4 | S6 | Migrate the 24 baselined controller atoms (`Reload` done in #307 and #309, `CycleWeapon` in #323, `ThrowGrenade` in #324, `MeleeAttack` in #326, `PrimaryAttack` in #328, `SecondaryAttack` in #329, `Block` in #333, `Dodge` in #334, `Dash` in the next PR, 15 remain) one behavior per PR with per-variant advancing tests. `SecondaryAttack` took `PrimaryAttack`'s shape (its own contract on the shared `StrikeAhead`); `Block` took a sixth contract whose guard reaches Health through a GameContext bridge; `Dodge` took a seventh whose i-frames reach Health through a second bridge, and `Dash` (which shares its key and fields) took an eighth, answering through the dodge gate when both abilities are present; `Interact` (a second owner in the Interactable micro's own E-key handling) and `UseItem` (owned by the inventory micro) are deferred. Controller leaves `protected_template_owners` only when every variant is covered. | All S6 baseline entries closed. |
 | R5 | S7 | Legal board operations (`TryPlace`, command parser) behind one atom-founded owner. | Board leaves `protected_template_owners`; SEAM 8a binds to the new owner. |
 | R6 | S8 | Rules progression (`steps_from_missions`) behind the same single owner. | Rules leaves `protected_template_owners`. |
 | R7 | Acceptance | Universal per-write schema mutation journal, or an explicitly documented scope limit; refresh this file and `ATOM_BACKEND_SUPPORT.md`; 20-30 case untouched-brief evaluation from a clean `unity-create-run-log/v2` run. | Exact clean-commit lineage plus Editor compile evidence. |
@@ -761,9 +761,9 @@ serialized fields are `dashForce`, `dashDuration`, `dashCooldown` and
 | Step 3 prompt | Declared prompt change: the controller micro's `SCHEMA_PROMPT` still names `_isDodging` and `_isInvincible`, now marked "read-only: whether a dodge is under way" and "read-only: whether the dodge's i-frames are running". The controller's reserved names gain the real `dash*` fields, `_dashcooldowntimer`, `trydodge`, `dodgeroutine`, the three timestamps, `isdodging`, `isinvincible` and `_rollinput`; Health's gain `readinvincible`. Authored code naming the gate or a timestamp restores the `dodge` ability. |
 | Ownership audit | `unity:AtomDef:Dodge` is `shared_dodge_provider` / `connected_and_owned` by `ControllerPipeline`, through a ninth `_GATE_PROOFS` entry. Its seam requires the gate's cooldown refusal, the input's gate call, the i-frames stamp, the read-only `_isInvincible`, Health's refusal line and the compose bridge, so a Health or compose that stops reading the i-frames loses the seam. |
 
-`Dash` shares the dodge's key and fields but is its own S6 step. A controller
-with `dash` and no `dodge` keeps the pre-R4 dash and implements no contract; a
-controller with both renders only the gate.
+`Dash` shares the dodge's key and fields and is its own S6 step (see "R4
+progress: Dash"). A controller with `dash` and no `dodge` got its own gate
+there; a controller with both renders only the dodge gate.
 
 Evidence (local, this branch):
 
@@ -817,6 +817,33 @@ turns; a controller whose only fighting ability is `dash` never reads Q (the
 fighting input block's condition omits it), and a dash-only aircraft still
 fails CS0103 (both belong to the Dash step); G is both grab and the grenade
 key. The fighting atoms `Dash` and `Grab` are still baselined for S6.
+
+### R4 progress: Dash
+
+The ninth S6 behavior, on an eighth contract, `IDashProvider`. `unity:Dash`
+left the baseline (15 S6 entries remain). Decisions (the user's, 2026-12-10):
+its own provider over a shared gate, and all four params retired.
+
+Defects on main (`188da0d`), all in dash-only controllers: (1) the
+fighting-input block's condition omitted `dash`, so Q was never read; (2) the
+i-frames were set and never read; (3) the dash-only aircraft did not compile
+(CS0103 `_moveInput`/`_cc`).
+
+| Layer | What |
+| --- | --- |
+| Eighth contract | `IDashProvider` (`DashProvider.cs.j2`, `src/dash_provider.py`): `DashResult` (Started, Dashing, CoolingDown, NoProvider), `TryDash`, `IsDashing`, `IsInvincible`, `DashProviders`. |
+| One gate | Dash-only: `TryDash()` refuses Dashing, then CoolingDown, stamps the same three timestamps as the dodge and is the only caller of `DashRoutine()`. With `dodge`: `TryDash()` maps `TryDodge()`'s result, so there is one gate and one cooldown. |
+| Body | One shared template macro renders the movement body for both routines; only the no-input direction differs (a dash goes forward, a dodge steps back). The dash-only aircraft jinks its Rigidbody toward its roll input. |
+| I-frames reach damage | A "Dash i-frames" GameContext bridge for a dash-only controller; a controller with both is wired by the Dodge bridge alone. |
+| Vocabulary | `Dash` takes no parameters (`force`, `duration`, `cooldown`, `i_frames` retired to `ignored_args`); duration `until_complete`. |
+| Ownership audit | `unity:AtomDef:Dash` is `shared_dash_provider` / `connected_and_owned`, through a tenth `_GATE_PROOFS` entry that also requires the dodge delegation. |
+
+Evidence (local, this branch): `tests/test_dash_provider.py` plus the updated
+`tests/test_dodge_provider.py`; support audit Unity 81 executable / 15
+descriptive; ownership audit 14 connected_and_owned / 1 retired. Editor
+acceptance: see the PR. Not covered: hardware Q input in Play Mode.
+Known, not fixed: the aircraft reads Q as yaw-left, so a dashing aircraft also
+turns; G is both grab and the grenade key (the Grab step).
 
 ## Trace answer
 

@@ -682,17 +682,17 @@ def test_the_committed_inventories_carry_the_secondary_attack_route():
     row = _row(inventory, "unity:AtomDef:SecondaryAttack")
     assert row["classification"] == "connected_and_owned"
     assert row["mode"] == "shared_secondary_attack_provider"
-    assert inventory["summary"] == {"connected_and_owned": 13, "retired": 1}
+    assert inventory["summary"] == {"connected_and_owned": 14, "retired": 1}
     support = json.loads((REPO_ROOT / "docs/atom_backend_inventory.json")
                          .read_text(encoding="utf-8"))
-    assert support["summary"]["unity"] == {"descriptive": 16, "executable": 80}
+    assert support["summary"]["unity"] == {"descriptive": 15, "executable": 81}
     baseline = json.loads((REPO_ROOT / "lookups/atoms/support_baseline.json")
                           .read_text(encoding="utf-8"))
     for atom in (*OTHER_PROVIDER_ATOMS, "SecondaryAttack"):
         assert f"unity:{atom}" not in baseline["missing_lowerers"]
     remaining = [key for key, debt in baseline["missing_lowerers"].items()
                  if debt["next_slice"] == "S6"]
-    assert len(remaining) == 16
+    assert len(remaining) == 15
     # The next behaviors in the R4 queue are still baselined.
     for atom in STILL_DESCRIPTIVE:
         assert f"unity:{atom}" in remaining

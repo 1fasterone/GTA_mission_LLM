@@ -17,6 +17,7 @@ from typing import Any
 
 from ... import (
     block_provider,
+    dash_provider,
     dodge_provider,
     firing_provider,
     grenade_provider,
@@ -632,6 +633,25 @@ def _dodge(args: dict) -> str:
         "compose a controller with the dodge ability\");\n"
         "else\n"
         "    Debug.LogWarning(\"[atom.Dodge] the dodge provider refused the dodge: \" + _dodge);"
+    )
+
+
+def _dash(args: dict) -> str:
+    # R4 (S6): Dash owns no dash state. It asks the Player's one dash provider
+    # (IDashProvider.TryDash, src/dash_provider.py), the same gate the
+    # controller's Q key calls, so the dash's cooldown, window and i-frames
+    # have one owner. The step lasts as long as the dash it started; a refusal
+    # started nothing, so it waits for nothing and is reported by its
+    # DashResult, never swallowed.
+    return (
+        f"var _dash = {dash_provider.DASH_CALL};\n"
+        "if (_dash == DashResult.Started)\n"
+        f"    yield return new WaitWhile({dash_provider.DASHING_CALL});\n"
+        "else if (_dash == DashResult.NoProvider)\n"
+        "    Debug.LogError(\"[atom.Dash] no IDashProvider on the Player: "
+        "compose a controller with the dash ability\");\n"
+        "else\n"
+        "    Debug.LogWarning(\"[atom.Dash] the dash provider refused the dash: \" + _dash);"
     )
 
 
@@ -1394,6 +1414,7 @@ _SNIPPETS: dict[str, Any] = {
     "SecondaryAttack":    _secondary_attack,
     "Block":              _block,
     "Dodge":              _dodge,
+    "Dash":               _dash,
     # hud
     "ShowHUD":            _show_hud,
     "HideHUD":            _hide_hud,

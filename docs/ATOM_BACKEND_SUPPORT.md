@@ -79,7 +79,8 @@ contract and the same strike (see "Shared secondary-attack gate" below), and
 `Block`, the seventh, on a sixth contract whose guard reaches the Player's
 Health (see "Shared block gate" below), and `Dodge`, the eighth, on a seventh
 contract whose i-frames reach the Player's Health (see "Shared dodge gate"
-below).
+below), and `Dash`, the ninth, on an eighth contract that shares the dodge's
+Q key, fields and i-frames bridge (see "Shared dash gate" below).
 
 ## R1 vocabulary decisions (S0 follow-up closed)
 
@@ -878,9 +879,8 @@ refuses at runtime.
 Decisions:
 
 - **A seventh contract, dodge only.** `Dash` shares the dodge's Q key and its
-  serialized `dash*` fields but is its own S6 step: a controller with `dash`
-  and no `dodge` keeps the pre-R4 dash and implements no contract, and one
-  with both renders only the gate.
+  serialized `dash*` fields but is its own S6 step (see "Shared dash gate"):
+  a controller with both renders only the dodge gate.
 - **The i-frames reach Health through a GameContext bridge**, beside Block's
   `ReadGuard` and on the same pattern: Health reads a delegate
   (`ReadInvincible`) wired per object, and never names the controller.
@@ -905,7 +905,7 @@ Decisions:
 
 Evidence: `tests/test_dodge_provider.py` (134 tests: variant split,
 per-variant gate, timestamps and read-only flags, each variant's own body
-move on its own clock (a Rigidbody on the physics step), the aircraft's roll input, the pre-R4 dash without dodge, both input
+move on its own clock (a Rigidbody on the physics step), the aircraft's roll input, both input
 backends, reserved names, the Step 3 prompt, ability restoration, Health's
 refusal order, the compose bridge and its warning, both bridges for a dodger
 that blocks, the registry, lowerer, retired params, binding, generation with
@@ -923,6 +923,46 @@ despawns only once the dodge ends. Block's `GuardDodger` now dodges for real:
 its i-frames refuse the hit whole and its guard returns once the dodge ends.
 The no-provider case covers no Player and a block-only Player, whose Health
 takes the hit whole.
+
+## Shared dash gate (R4, S6)
+
+`Dash` is the ninth S6 behavior, on an eighth contract, `IDashProvider`. Dash
+and dodge are one body in `Controller.cs.j2`: the same Q key, the same
+serialized `dash*` fields, the same three timestamps and the same i-frames
+that reach Health. Before this step a dash-only controller (a) never read Q,
+because the fighting-input block omitted `dash`, (b) set `_isInvincible` for
+nothing to read, and (c) for the aircraft did not compile (CS0103: the routine
+moved a CharacterController by move input the aircraft does not declare).
+
+```mermaid
+flowchart LR
+  input["Q: if (dodgeDown) TryDash();"] --> gate
+  atom["Dash atom"] --> resolve["DashProviders.DashPlayer()"] --> gate[IDashProvider.TryDash on the Player]
+  gate -->|Dashing or CoolingDown| refuse[DashResult, nothing started]
+  gate --> stamp[_lastDodgeTime, _dodgeUntil, _invincibleUntil]
+  gate --> routine[DashRoutine moves the variant's own body]
+  stamp --> health["Health.ReadInvincible via GameContext"]
+```
+
+| Layer | Where | What |
+| --- | --- | --- |
+| Contract | `DashProvider.cs.j2`; `src/dash_provider.py` | `DashResult` (Started, Dashing, CoolingDown, NoProvider), `IDashProvider` (`TryDash`, `IsDashing`, `IsInvincible`), `DashProviders` |
+| Registry | `src/provider_contracts.py` | `DASH`, the eighth in `CONTRACTS`, mode `shared_dash_provider` |
+| Implementer | `Controller.cs.j2` with the `dash` ability | Without `dodge`: `TryDash()` is the gate (refuses Dashing, then CoolingDown; stamps the window and i-frames; the only caller of `DashRoutine()`). With `dodge`: `TryDash()` answers through `TryDodge()`, so there is one gate and one cooldown |
+| Dash input | `Update`: `if (dodgeDown) TryDash();` | Reads Q in both input backends, for a dash-only controller too |
+| I-frames on damage | `MicroComposer._emit_context` | A "Dash i-frames" bridge for a dash-only controller; one with both is wired by the Dodge bridge alone |
+| Lowerer | `src/atoms/backends/unity.py:_dash` | Emits `DashProviders.DashPlayer()`, then `WaitWhile(DashProviders.PlayerDashing)` only on Started |
+| Ownership audit | `unity:AtomDef:Dash`, `shared_dash_provider` | Same `_provider_connection` helper; the gate proof also requires the dodge delegation |
+
+Decisions (the user's, 2026-12-10): own provider with a shared gate; all four
+params (`force`, `duration`, `cooldown`, `i_frames`) retired to `ignored_args`
+(the controller's `dash*` fields own the numbers), duration `until_complete`.
+A dash with no move input goes the way the body faces; a dodge steps back (the
+shared routine body takes that as its one parameter). The dash-only aircraft
+jinks its Rigidbody toward its roll input, as the dodge does.
+
+Unverified: hardware Q input in Play Mode (batchmode cannot drive it; proven
+structurally). Evidence: `tests/test_dash_provider.py`.
 
 ## Ownership and reachability
 
@@ -959,7 +999,8 @@ takes the hit whole.
   `Block` its block-provider gate (`shared_block_provider`), whose guard the
   Health micro reads through a GameContext bridge, `Dodge` its dodge-provider
   gate (`shared_dodge_provider`), whose i-frames the Health micro reads through
-  a second bridge, and movement, physics and avatar ownership are unchanged.
+  a second bridge, `Dash` its dash-provider gate (`shared_dash_provider`),
+  sharing the dodge's i-frames bridge, and movement, physics and avatar ownership are unchanged.
 
 ## Migration queue and compatibility
 

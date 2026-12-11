@@ -137,6 +137,11 @@ fails validation too: every representative route has a provider.
   `ReadGuard`, and `MicroComposer` to wire `ReadGuard` to the `IBlockProvider`
   on the Health's own object. A guard that no longer reaches damage loses the
   seam.
+- Unity `Dash` lowers to `DashProviders.DashPlayer()`, which calls
+  `IDashProvider.TryDash()` on the Player: the gate the controller's Q input
+  calls (R4, S6). Mode `shared_dash_provider`, the eighth contract, built by the
+  same helper. A controller with both abilities answers dash through the dodge
+  gate, so the seam also requires that delegation.
 - Unity `Dodge` lowers to `DodgeProviders.DodgePlayer()`, which calls
   `IDodgeProvider.TryDodge()` on the Player: the same gate the controller's
   `Update` dodge (Q) input calls (R4, S6). It is the route on the seventh

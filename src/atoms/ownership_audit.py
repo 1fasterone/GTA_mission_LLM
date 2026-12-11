@@ -245,6 +245,7 @@ _PRIMARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.PRIMARY_ATTACK)
 _SECONDARY_ATTACK_TEMPLATE = _contract_template(provider_contracts.SECONDARY_ATTACK)
 _BLOCK_TEMPLATE = _contract_template(provider_contracts.BLOCK)
 _DODGE_TEMPLATE = _contract_template(provider_contracts.DODGE)
+_DASH_TEMPLATE = _contract_template(provider_contracts.DASH)
 # The guard is the first gate whose state must reach another micro: Health
 # reads it before applying a hit, and GameContext wires that read per actor.
 _HEALTH_TEMPLATE = "templates/unity/micro/health/Health.cs.j2"
@@ -418,6 +419,32 @@ _GATE_PROOFS: dict[str, _GateProof] = {
         routine_declaration="IEnumerator DodgeRoutine()",
         input_name="dodge",
     ),
+    # R4 (S6), ninth behavior: the eighth contract. Dash shares the dodge's
+    # timestamps, so its i-frames reach Health through the same
+    # ReadInvincible bridge; a controller with both answers through the dodge
+    # gate, so there is still one cooldown.
+    "Dash": _GateProof(
+        tokens=(
+            (_DASH_TEMPLATE, "DashResult TryDash();"),
+            (_DASH_TEMPLATE, "bool IsDashing { get; }"),
+            (_DASH_TEMPLATE, "bool IsInvincible { get; }"),
+            (_DASH_TEMPLATE, "public static DashResult DashPlayer()"),
+            (_CONTROLLER_TEMPLATE, "if (dodgeDown) TryDash();"),
+            (_CONTROLLER_TEMPLATE,
+             "if (Time.time < _lastDodgeTime + dashCooldown) return DashResult.CoolingDown;"),
+            (_CONTROLLER_TEMPLATE, "_invincibleUntil = Time.time + dashIFrames;"),
+            (_CONTROLLER_TEMPLATE, "switch (TryDodge())"),
+            (_HEALTH_TEMPLATE, "if (ReadInvincible?.Invoke() == true) return;"),
+            ("src/unity_compose.py",
+             "__dasher.GetComponent<{dash_provider.CONTRACT}>()"),
+            ("src/unity_compose.py",
+             "if (__dash != null) __dasher.{dash_provider.INVINCIBLE_READER} = "),
+        ),
+        gate_signature="public DashResult TryDash()",
+        routine_call="DashRoutine()",
+        routine_declaration="IEnumerator DashRoutine()",
+        input_name="dash",
+    ),
 }
 
 
@@ -462,7 +489,7 @@ def _provider_seam(atom: str) -> tuple[str | None, str | None, list[str]]:
     CycleWeapon -> TryCycleWeapon, ThrowGrenade -> TryThrowGrenade,
     MeleeAttack -> TryMeleeAttack, PrimaryAttack -> TryPrimaryAttack,
     SecondaryAttack -> TrySecondaryAttack, Block -> TryBlock and Dodge ->
-    TryDodge the same way. Returns
+    TryDodge and Dash -> TryDash the same way. Returns
     ``(lifecycle_seam, missing_seam, provenance)``. Each
     proof is read from live source: the lowered C#, the contract template, the
     controller template and the micro that emits the contract. The gate is
@@ -810,7 +837,7 @@ def _representative_connections(baseline: dict[str, Any]) -> list[dict[str, Any]
             template_owner_preserved="ControllerPipeline",
         ),
         # R3 (S5) Shoot and R4 (S6) Reload, CycleWeapon, ThrowGrenade,
-        # MeleeAttack, PrimaryAttack, SecondaryAttack, Block and Dodge: each
+        # MeleeAttack, PrimaryAttack, SecondaryAttack, Block, Dodge and Dash: each
         # atom and its player input share one provider gate.
         *[_provider_connection(atom, contract, baseline,
                                provider_owners[contract.contract])
@@ -826,7 +853,7 @@ def _provider_connection(atom: str, contract: provider_contracts.ProviderContrac
     (``shared_firing_provider``, ``shared_grenade_provider``,
     ``shared_melee_provider``, ``shared_primary_attack_provider``,
     ``shared_secondary_attack_provider``, ``shared_block_provider``,
-    ``shared_dodge_provider``)."""
+    ``shared_dodge_provider``, ``shared_dash_provider``)."""
     from ..atom_bindings import runtime_provider
     from ..micro.controller import provides_contract
 
