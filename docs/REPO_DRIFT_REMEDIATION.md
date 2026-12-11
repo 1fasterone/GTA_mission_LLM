@@ -842,8 +842,8 @@ Evidence (local, this branch): `tests/test_dash_provider.py` plus the updated
 `tests/test_dodge_provider.py`; support audit Unity 81 executable / 15
 descriptive; ownership audit 14 connected_and_owned / 1 retired. Editor
 acceptance: see the PR. Not covered: hardware Q input in Play Mode.
-Known, not fixed: the aircraft reads Q as yaw-left, so a dashing aircraft also
-turns; G is both grab and the grenade key (the Grab step).
+Fixed in review: an aircraft with dodge or dash no longer yaws left on Q (Q is
+the dash key; yaw stays on E). Known, not fixed: G is both grab and the grenade key (the Grab step).
 
 ## Trace answer
 

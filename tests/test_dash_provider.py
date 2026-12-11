@@ -633,3 +633,14 @@ def test_play_mode_acceptance_names_every_dash_variant():
               ).read_text(encoding="utf-8")
     for dasher in dashers:
         assert f'"{dasher}"' in source
+
+
+@pytest.mark.parametrize("input_backend", ["legacy", "input_system"])
+def test_q_is_not_aircraft_yaw_when_the_controller_dashes(tmp_path, input_backend):
+    """Q is the dash key, so a dashing aircraft must not also yaw left."""
+    controller = _controller(tmp_path / "dash", "aircraft", input_backend=input_backend)
+    yaw = next(line for line in controller.splitlines() if "float yawInput" in line)
+    assert "Q" not in yaw and "qKey" not in yaw and "eKey" in yaw or "KeyCode.E" in yaw
+    plain = _controller(tmp_path / "plain", "aircraft", abilities=[], input_backend=input_backend)
+    plain_yaw = next(line for line in plain.splitlines() if "float yawInput" in line)
+    assert "qKey" in plain_yaw or "KeyCode.Q" in plain_yaw

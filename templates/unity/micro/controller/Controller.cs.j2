@@ -1019,13 +1019,14 @@ public class {{ s.name }} : MonoBehaviour{% if variant.startswith("vehicle_") %}
 {% if s.input_backend == "input_system" %}
         float pitchInput = kb != null ? (kb.sKey.isPressed ? -1f : 0f) + (kb.wKey.isPressed ? 1f : 0f) : 0f;
         float rollInput  = kb != null ? (kb.dKey.isPressed ?  1f : 0f) + (kb.aKey.isPressed ? -1f : 0f) : 0f;
-        float yawInput   = kb != null ? (kb.eKey.isPressed ?  1f : 0f) + (kb.qKey.isPressed ? -1f : 0f) : 0f;
+        // Q is the dodge/dash key when the controller has either, so yaw-left leaves it.
+        float yawInput   = kb != null ? (kb.eKey.isPressed ?  1f : 0f){% if not ("dodge" in s.abilities or "dash" in s.abilities) %} + (kb.qKey.isPressed ? -1f : 0f){% endif %} : 0f;
         bool throtUp     = kb != null && kb.leftShiftKey.isPressed;
         bool throtDown   = kb != null && kb.leftCtrlKey.isPressed;
 {% else %}
         float pitchInput = -Input.GetAxisRaw("Vertical");
         float rollInput  = Input.GetAxisRaw("Horizontal");
-        float yawInput   = (Input.GetKey(KeyCode.E) ? 1f : 0f) - (Input.GetKey(KeyCode.Q) ? 1f : 0f);
+        float yawInput   = (Input.GetKey(KeyCode.E) ? 1f : 0f){% if not ("dodge" in s.abilities or "dash" in s.abilities) %} - (Input.GetKey(KeyCode.Q) ? 1f : 0f){% endif %};
         bool throtUp     = Input.GetKey(KeyCode.LeftShift);
         bool throtDown   = Input.GetKey(KeyCode.LeftControl);
 {% endif %}
