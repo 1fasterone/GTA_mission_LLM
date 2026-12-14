@@ -153,3 +153,16 @@ def test_report_to_dict_round_trips_findings():
 def test_source_label_is_overridable():
     f = facts_from_convert_result({"size_after": [1, 1, 1]}, "m", source="fbx-inspect")
     assert f.source == "fbx-inspect"
+
+
+def test_catalog_entry_resolves_shortened_uid_tag():
+    uid = "ab12cd" + "0" * 26
+    entries = [{"sketchfab_uid": uid, "license": "by"},
+               {"sketchfab_uid": "ffffff" + "1" * 26, "license": "cc0"}]
+    assert catalog_entry_for("bulky-knight-ab12cd", entries)["license"] == "by"
+
+
+def test_catalog_entry_abstains_on_ambiguous_shortened_tag():
+    entries = [{"sketchfab_uid": "ab12cd" + "0" * 26, "license": "by"},
+               {"sketchfab_uid": "ab12cd" + "1" * 26, "license": "cc0"}]
+    assert catalog_entry_for("bulky-knight-ab12cd", entries) is None

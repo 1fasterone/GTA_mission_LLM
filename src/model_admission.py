@@ -203,15 +203,32 @@ def _uid_of(name: str) -> str:
     return m.group(1) if m else ""
 
 
+def _short_uid_of(name: str) -> str:
+    """The 6-hex tag `copy_collection_into_project` leaves on a copied model
+    (`<slug18>-<uid6>`). Only a hint: it must resolve to exactly one entry."""
+    m = re.search(r"-([0-9a-f]{6})$", name)
+    return m.group(1) if m else ""
+
+
 def catalog_entry_for(name: str, entries: Iterable[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """The Sketchfab catalog entry for a model, matched by its 32-hex uid."""
+    """The Sketchfab catalog entry for a model: by its 32-hex uid, else by the
+    6-hex tag of a copied model when that tag names exactly ONE entry. An
+    ambiguous tag abstains (None), so the gate reports the licence as
+    unrecorded rather than borrowing another model's."""
+    entries = list(entries)
     uid = _uid_of(name)
-    if not uid:
+    if uid:
+        for e in entries:
+            if e.get("sketchfab_uid") == uid or uid in str(e.get("filename", "")):
+                return e
         return None
-    for e in entries:
-        if e.get("sketchfab_uid") == uid or uid in str(e.get("filename", "")):
-            return e
-    return None
+    tag = _short_uid_of(name)
+    if not tag:
+        return None
+    hits = [e for e in entries
+            if str(e.get("sketchfab_uid", "")).startswith(tag)
+            or re.search(rf"-{tag}[0-9a-f]{{26}}", str(e.get("filename", "")))]
+    return hits[0] if len(hits) == 1 else None
 
 
 def facts_from_convert_result(result: dict[str, Any], name: str,
