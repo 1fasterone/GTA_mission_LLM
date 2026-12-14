@@ -467,3 +467,67 @@ def sketchfab_audit(
                           f"{'y' if backfill['updated'] == 1 else 'ies'} "
                           "(future cache-hit reuse of these can now be "
                           "re-checked with zero network)")
+
+
+@app.command("model-admit")
+def model_admit(
+    paths:   list[str] = typer.Argument(..., help="FBX files, or folders searched recursively for *.fbx"),
+    config:  str       = typer.Option("config.yaml", "--config", "-c"),
+    lookups: str       = typer.Option("lookups", "--lookups",
+                                      help="Lookups dir holding sketchfab_catalog.json (licences)"),
+    as_json: bool      = typer.Option(False, "--json", help="Print the reports as JSON"),
+    strict:  bool      = typer.Option(False, "--strict",
+                                      help="Exit 1 if any model is rejected"),
+) -> None:
+    """Admission check: may each model enter the animated-character library?
+
+    A model is admitted only with bones, walk + attack + death clips, a sensible
+    size, a sane triangle count and a recorded CC0 / CC-BY / CC-BY-SA licence.
+    Read-only: it imports each FBX in headless Blender and reports findings;
+    it never edits a model or the catalog.
+
+    \b
+    Examples:
+      python main.py model-admit Models/Sketchfab/enemy
+      python main.py model-admit new_download.fbx --json --strict
+    """
+    from src.model_admission import judge_fbx
+    from src.unity_asset_catalog import SKETCHFAB_RELPATH
+
+    files: list[Path] = []
+    for p in paths:
+        pp = Path(p)
+        files.extend(sorted(pp.rglob("*.fbx")) if pp.is_dir() else [pp])
+    if not files:
+        console.print("[yellow]No FBX files found[/]")
+        return
+
+    entries: list[dict] = []
+    cat_path = Path(lookups) / SKETCHFAB_RELPATH
+    if cat_path.is_file():
+        try:
+            entries = json.loads(cat_path.read_text(encoding="utf-8")).get("entries") or []
+        except (OSError, ValueError):
+            entries = []
+    blender_cfg = (_cfg(config).get("blender", {}) or {})
+
+    reports = [judge_fbx(f, entries, blender_cfg=blender_cfg) for f in files]
+    if as_json:
+        console.print_json(json.dumps([r.to_dict() for r in reports]))
+    else:
+        table = Table(title=f"Admission: {sum(r.admitted for r in reports)}/{len(reports)} admitted")
+        for col in ("model", "verdict", "bones", "clips", "tris", "size m", "licence"):
+            table.add_column(col)
+        table.add_column("why not", overflow="fold")
+        for r in reports:
+            f = r.facts
+            table.add_row(
+                f.name[:38], "[green]ADMIT[/]" if r.admitted else "[red]REJECT[/]",
+                str(f.bones), str(len(f.clip_names)),
+                "-" if f.tris is None else str(f.tris),
+                "-" if f.largest_dim_m is None else f"{f.largest_dim_m:.2f}",
+                f.licence or "-",
+                ", ".join(x.code.removeprefix("admit.") for x in r.errors))
+        console.print(table)
+    if strict and any(not r.admitted for r in reports):
+        raise typer.Exit(1)

@@ -117,6 +117,10 @@ try:
     rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
     n_bones = sum(len(r.data.bones) for r in rigs)
     n_actions = len(bpy.data.actions)
+    n_tris = 0
+    for _m in objs:
+        _m.data.calc_loop_triangles()
+        n_tris += len(_m.data.loop_triangles)
     action_names = sorted(a.name for a in bpy.data.actions)[:32]
     has_rig = bool(rigs)
 
@@ -187,7 +191,7 @@ try:
     result = {{"ok": True, "fbx": FBX_OUT, "textures": n_tex,
               "scale_corrected": scale_factor, "largest_dim_before": largest_dim,
               "size_after": size_after,
-              "bones": n_bones, "actions": n_actions,
+              "bones": n_bones, "actions": n_actions, "tris": n_tris,
               "action_names": action_names}}
 except Exception as exc:
     result = {{"ok": False, "error": str(exc)}}
