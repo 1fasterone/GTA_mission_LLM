@@ -1,0 +1,49 @@
+{
+  "set": "dev",
+  "kit": "arena_action",
+  "authored_by": "owner",
+  "input": "natural-language, verbatim, untransformed",
+  "note": "Owner labelled this 'Training Set' and pasted it into chat on 2026-12-11, so the engineer has seen it: it is the DEV set, usable for iteration. It is NOT held-out. The sealed held-out set is a different 10 briefs the engineer has not read.",
+  "briefs": [
+    {
+      "id": "dev_01",
+      "text": "Zombie cats have taken over a junkyard full of crushed cars and rusted machinery."
+    },
+    {
+      "id": "dev_02",
+      "text": "Rogue robots patrol a neon parking garage beneath a futuristic city."
+    },
+    {
+      "id": "dev_03",
+      "text": "Mutant crabs swarm an abandoned seaside amusement park during a storm."
+    },
+    {
+      "id": "dev_04",
+      "text": "Angry scarecrows roam an overgrown pumpkin farm under a blood-red moon."
+    },
+    {
+      "id": "dev_05",
+      "text": "Ghost pirates haunt a flooded shopping mall slowly sinking into the ocean."
+    },
+    {
+      "id": "dev_06",
+      "text": "Giant insects have infested a desert truck stop surrounded by sand dunes."
+    },
+    {
+      "id": "dev_07",
+      "text": "Evil garden gnomes attack anyone who enters a sprawling botanical garden."
+    },
+    {
+      "id": "dev_08",
+      "text": "Ancient skeletons rise from the ruins of a forgotten jungle temple."
+    },
+    {
+      "id": "dev_09",
+      "text": "Escapee laboratory monkeys rampage through a high-tech research facility."
+    },
+    {
+      "id": "dev_10",
+      "text": "Living toys battle for control of a giant abandoned toy warehouse."
+    }
+  ]
+}
