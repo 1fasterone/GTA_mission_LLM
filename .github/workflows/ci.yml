@@ -93,7 +93,13 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements.txt pytest
       - name: Install Blender system libraries
-        run: sudo apt-get update && sudo apt-get install -y libxrender1 libxi6 libxkbcommon0 libsm6 libgl1
+        run: |
+          # The runner image ships Microsoft's apt repo; when it is unsigned or
+          # 403s, `apt-get update` exits 100 and the job dies before Blender is
+          # fetched. Nothing here installs from it, so drop it.
+          sudo grep -l packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null | grep -v '^/etc/apt/sources.list$' | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y libxrender1 libxi6 libxkbcommon0 libsm6 libgl1
       - name: Install verified Blender 4.2 LTS
         run: |
           curl --fail --location --silent --show-error \
