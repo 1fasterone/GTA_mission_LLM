@@ -30,7 +30,9 @@ with a clear objective on screen.
 ## What the LLM fills (Step 3, a closed form)
 
 Every field below is in the schema as a named kit slot. Out-of-range values
-are clamped *by the kit validator with a recorded finding*, never silently.
+are reported by the kit validator as a finding (the value is left as authored);
+the Step 5 fixer, the deterministic repair pass, then clamps it into range and
+records the change. Nothing is clamped silently, and the validator never mutates.
 Anything the LLM wants beyond this goes in `extensions` (sandboxed).
 
 | Slot | Type / range | Example (dev_01 "zombie cats ... junkyard") |
@@ -129,6 +131,9 @@ eight criteria in `PLAYABLE_RESET_PLAN.md`, plus:
 `kit.slot_out_of_range`, `kit.theme_unknown`, `kit.asset_unmatched`,
 `kit.asset_approximated`, `kit.brief_no_kit` (loud abstain, names the nearest
 kit and the difference). Validators report; only the resolver chooses.
+Repair is not the validator's job: the Step 5 fixer clamps out-of-range slots and
+records each change as `kit.slot_clamped`, so the authored value stays visible in
+the ledger.
 
 ## Work breakdown
 
