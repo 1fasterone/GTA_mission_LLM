@@ -110,10 +110,20 @@ try:
                 o.scale = o.scale * scale_factor
         bpy.context.view_layer.update()
 
+    # Keep the skeleton: an armature that is not selected is not exported, and
+    # the FBX then holds a bare static mesh. (Found 2026-12-13: all 86 converted
+    # character/enemy models had 0 bones and 0 animation clips, so no model in
+    # the library could ever play a walk, attack or death clip.)
+    rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    n_bones = sum(len(r.data.bones) for r in rigs)
+    n_actions = len(bpy.data.actions)
+    action_names = sorted(a.name for a in bpy.data.actions)[:32]
+    has_rig = bool(rigs)
+
     bpy.ops.object.select_all(action="DESELECT")
-    for o in objs:
+    for o in objs + rigs:
         o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
+    bpy.context.view_layer.objects.active = rigs[0] if rigs else objs[0]
 
     os.makedirs(os.path.dirname(FBX_OUT), exist_ok=True)
     if not hasattr(bpy.ops.export_scene, "fbx"):
@@ -121,9 +131,16 @@ try:
     bpy.ops.export_scene.fbx(
         filepath=FBX_OUT, use_selection=True,
         apply_unit_scale=True, apply_scale_options="FBX_SCALE_ALL",
-        axis_forward="-Z", axis_up="Y", bake_space_transform=True,
+        axis_forward="-Z", axis_up="Y",
+        # Space-transform baking rewrites mesh and bone rest data, which breaks
+        # skinning; static meshes keep the original behaviour.
+        bake_space_transform=not has_rig,
         add_leaf_bones=False, mesh_smooth_type="FACE",
-        bake_anim=False,
+        object_types={{"MESH", "ARMATURE"}},
+        # Every clip, not just the active one: glTF imports one action per
+        # animation and Unity needs them all (idle, walk, attack, death ...).
+        bake_anim=bool(n_actions), bake_anim_use_all_actions=True,
+        bake_anim_use_nla_strips=False,
     )
 
     os.makedirs(TEX_DIR, exist_ok=True)
@@ -169,7 +186,9 @@ try:
                   round((bb_max - bb_min).z * _f, 4)]
     result = {{"ok": True, "fbx": FBX_OUT, "textures": n_tex,
               "scale_corrected": scale_factor, "largest_dim_before": largest_dim,
-              "size_after": size_after}}
+              "size_after": size_after,
+              "bones": n_bones, "actions": n_actions,
+              "action_names": action_names}}
 except Exception as exc:
     result = {{"ok": False, "error": str(exc)}}
 

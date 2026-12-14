@@ -47,3 +47,40 @@ def test_size_table_has_vehicle_category_matching_live_correction():
     (largest dimension) corrected to 0.00711x -> 4.5m, matching target=4.5
     for "vehicle" (4.5 / 632.88 == 0.007110...)."""
     assert '"vehicle":     (4.5, 1.0,  15.0),' in _TEMPLATE
+
+
+def test_export_keeps_armature_and_every_clip():
+    """Found 2026-12-13: the converter selected only MESH objects and exported
+    with bake_anim=False, so all 86 converted character/enemy models had 0
+    bones and 0 animation clips (verified in headless Blender), even ones
+    named '...-animated'. Reproduced live with a 2-bone, 4-clip glTF: the old
+    export gave 0 bones / 0 actions; the fixed one gives 2 bones / 4 clips with
+    the mesh still skinned. The template must select armatures, export them,
+    and bake every action."""
+    assert 'o.type == "ARMATURE"' in _TEMPLATE
+    assert "for o in objs + rigs:" in _TEMPLATE
+    assert 'object_types={{"MESH", "ARMATURE"}}' in _TEMPLATE
+    assert "bake_anim_use_all_actions=True" in _TEMPLATE
+    assert "bake_anim=bool(n_actions)" in _TEMPLATE
+    assert "bake_anim=False" not in _TEMPLATE
+
+
+def test_rigged_export_does_not_bake_space_transform():
+    """Baking the space transform rewrites bone rest data and breaks skinning;
+    only static meshes keep it."""
+    assert "bake_space_transform=not has_rig" in _TEMPLATE
+
+
+def test_result_reports_bone_and_clip_counts():
+    """The result JSON records bones/actions so an admission check (and a
+    grep) can tell a rigged model from a static one without reopening it."""
+    assert '"bones": n_bones' in _TEMPLATE
+    assert '"actions": n_actions' in _TEMPLATE
+    assert '"action_names": action_names' in _TEMPLATE
+
+
+def test_template_still_formats():
+    """The doubled-brace convention must survive the edit."""
+    out = _TEMPLATE.format(gltf_in="a.glb", fbx_out="b.fbx", tex_dir="t",
+                           category="character", result_path="r.json")
+    compile(out, "<convert>", "exec")
