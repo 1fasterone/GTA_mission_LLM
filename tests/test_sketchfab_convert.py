@@ -84,3 +84,10 @@ def test_template_still_formats():
     out = _TEMPLATE.format(gltf_in="a.glb", fbx_out="b.fbx", tex_dir="t",
                            category="character", result_path="r.json")
     compile(out, "<convert>", "exec")
+
+
+def test_result_reports_triangle_count():
+    """The admission check (src/model_admission.py) rejects models that are too
+    heavy for a wave of enemies, so the converter must record the count."""
+    assert "calc_loop_triangles()" in _TEMPLATE
+    assert '"tris": n_tris' in _TEMPLATE
