@@ -218,7 +218,7 @@ public class PlayModePlaytest
         GradePlayerVisible(player, cam);
 
         // Hook WIN before any input is sent.
-        object objectives = FindComponentByTypeName("Objectives");
+        object objectives = FindComponentWithEvent("OnMissionComplete");
         bool won = false;
         float wonAt = -1f;
         if (objectives != null)
@@ -524,8 +524,8 @@ public class PlayModePlaytest
         object health = null;
         if (player != null)
             foreach (var c in player.GetComponents<Component>())
-                if (c != null && c.GetType().Name == "Health") { health = c; break; }
-        if (health == null) health = FindComponentByTypeName("Health");
+                if (c != null && c.GetType().GetEvent("OnDeath") != null) { health = c; break; }
+        if (health == null) health = FindComponentWithEvent("OnDeath");
         if (health == null)
         {
             Grade(6, "lose_triggers", "fail", "no Health component in the scene");
@@ -592,11 +592,14 @@ public class PlayModePlaytest
         return result;
     }
 
-    private static object FindComponentByTypeName(string typeName)
+    // Generated class names vary per project (PlayerHealth,
+    // GarageInfiltrationObjectives ...), so find the micro by its public
+    // event contract, never by type name.
+    private static object FindComponentWithEvent(string eventName)
     {
         foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects())
             foreach (var c in root.GetComponentsInChildren<Component>(true))
-                if (c != null && c.GetType().Name == typeName) return c;
+                if (c != null && c.GetType().GetEvent(eventName) != null) return c;
         return null;
     }
 

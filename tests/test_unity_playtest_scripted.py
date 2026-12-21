@@ -92,6 +92,13 @@ def test_template_records_errors_instead_of_letting_the_runner_abort() -> None:
     assert "LogAssert.ignoreFailingMessages = prevIgnore" in CS
 
 
+def test_template_finds_micros_by_event_contract_not_class_name() -> None:
+    # Generated classes are PlayerHealth / <Mission>Objectives, not Health / Objectives.
+    assert 'FindComponentWithEvent("OnMissionComplete")' in CS
+    assert 'FindComponentWithEvent("OnDeath")' in CS
+    assert '.Name == "Health"' not in CS and '.Name == typeName' not in CS
+
+
 def test_python_constants_match_template_filenames() -> None:
     from src import unity_playtest as up
 
