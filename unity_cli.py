@@ -922,6 +922,11 @@ def e2e_verify(
         help="Also enter real Play mode and check console errors / avatar "
              "cardinality / entity spawn counts (slow — launches the Editor again).",
     ),
+    scripted: bool = typer.Option(
+        False, "--scripted",
+        help="Also run the scripted bot playtest (~60 s of real play, 8 criteria, "
+             "writes playtest_report.json). Implies --playtest. Unload any local LLM first.",
+    ),
     reference_image: Optional[Path] = typer.Option(
         None, "--reference-image",
         help="Canonical visual-reference image; also enables the PlayMode "
@@ -977,6 +982,8 @@ def e2e_verify(
     """
     from src.unity_playability import evaluate, gate
 
+    if scripted:
+        playtest = True
     if reference_image is not None and not playtest:
         console.print("[dim]--reference-image enables the PlayMode screenshot-diff gate.[/]")
         playtest = True
@@ -1042,6 +1049,7 @@ def e2e_verify(
                     timeout=timeout,
                     reference_image=reference_image,
                     spatial_fusion=spatial_fusion,
+                    scripted=scripted,
                 )
                 console.print(playtest_result.render(), markup=False)
 
@@ -1082,6 +1090,11 @@ def playtest(
         None, "--spatial-fusion",
         help="Spatial-fusion sidecar containing normalized landmark rectangles; "
              "auto-discovered beside the isolated project when omitted.",
+    ),
+    scripted: bool = typer.Option(
+        False, "--scripted",
+        help="Also run the scripted bot playtest (~60 s of real play, 8 criteria, "
+             "writes playtest_report.json). Implies --playtest. Unload any local LLM first.",
     ),
     keep: bool = typer.Option(
         False, "--keep", help="Keep the isolated copy even when everything passes."
@@ -1155,6 +1168,7 @@ def playtest(
                 timeout=timeout,
                 reference_image=reference_image,
                 spatial_fusion=spatial_fusion,
+                scripted=scripted,
             )
             console.print(playtest_result.render(), markup=False)
 

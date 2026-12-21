@@ -1,6 +1,7 @@
 """Unity QA/evaluation commands: playability / stress-test / fidelity / eval."""
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Optional
@@ -1450,6 +1451,10 @@ def unity_batch(
     min_free_gb: float = typer.Option(
         10.0, "--min-free-gb", help="Start no run with less free disk than this on the batch drive"),
     follow: bool = typer.Option(False, "--follow", help="Echo every line of each run, not just milestones"),
+    scripted: bool = typer.Option(
+        False, "--scripted",
+        help="Verify each run with the scripted bot playtest (e2e-verify --scripted: ~60 s "
+             "of play, 8 criteria, playtest_report.json) instead of the smoke playtest"),
     stop: bool = typer.Option(
         False, "--stop", help="Ask the running driver to stop after its current run, then exit"),
     discard: Optional[int] = typer.Option(
@@ -1479,7 +1484,8 @@ def unity_batch(
 
     from src.unity_batch import (DEFAULT_TARGET, REPO_ROOT, Batch, BatchDriver,
                                  BatchError, BatchInterrupted, DriveOptions,
-                                 batches_root, resolve_batch_dir)
+                                 batches_root, default_verify_command,
+                                 resolve_batch_dir)
 
     extra = list(ctx.args)
     config_path = Path(config or "config.yaml")
@@ -1533,7 +1539,10 @@ def unity_batch(
             echo(f"{len(batch.finished())}/{batch.target} run(s) finished; nothing run (--max 0).")
             return
 
-        result = BatchDriver(batch, repo_root=REPO_ROOT, echo=echo).drive(DriveOptions(
+        verify_factory = (functools.partial(default_verify_command, scripted=True)
+                          if scripted else default_verify_command)
+        result = BatchDriver(batch, repo_root=REPO_ROOT, echo=echo,
+                             verify_command=verify_factory).drive(DriveOptions(
             max_runs=max_runs, hours=hours, stall_minutes=stall_minutes,
             min_free_gb=min_free_gb, follow=follow))
     except (BatchInterrupted, KeyboardInterrupt):
