@@ -63,6 +63,12 @@ _RESULTS_FILENAME = "playtest_results.xml"
 _LOG_FILENAME = "playtest.log"
 _WARMUP_LOG_FILENAME = "playtest_warmup.log"
 _SCREENSHOT_FILENAME = "playtest_screenshot.png"  # must match PlayModeSmoke.ScreenshotFilename
+# Scripted playtest (M0). Names must match PlayModePlaytest.cs.
+_REPORT_FILENAME = "playtest_report.json"  # PlayModePlaytest.ReportFilename
+_SCRIPTED_SHOTS = ("playtest_shot_t0.png", "playtest_shot_t10.png", "playtest_shot_end.png")
+_PLAYTEST_FILES = ("PlayModePlaytest.cs",)
+_CRITERION_COUNT = 8
+_VERDICTS = ("pass", "fail", "unmeasurable")
 
 # analyze_render_health() thresholds — heuristic starting points, not tuned
 # against a corpus (there is no golden-reference corpus to tune against: every
@@ -180,12 +186,18 @@ def write_expectations(expectations: PlaytestExpectations, project_root: Path) -
 
 # ── Drop-in / cleanup (mirrors unity_cli._drop_compilecheck / _cleanup_compilecheck) ──
 
-def drop_playtest_assembly(project_root: Path, template_dir: Path) -> Path:
-    """Copy PlayModeSmoke.cs + .asmdef into the project. Returns the dir created."""
+def drop_playtest_assembly(project_root: Path, template_dir: Path,
+                           *, scripted: bool = False) -> Path:
+    """Copy PlayModeSmoke.cs + .asmdef into the project. Returns the dir created.
+    `scripted=True` also drops PlayModePlaytest.cs (same asmdef) — the bot that
+    plays for ~60 s and writes playtest_report.json."""
     src_dir = template_dir / "editor"
     dst_dir = project_root / _PLAYTEST_DIR
     dst_dir.mkdir(parents=True, exist_ok=True)
-    for fname in ("PlayModeSmoke.cs", "PlayModeSmoke.Tests.asmdef"):
+    names: tuple[str, ...] = ("PlayModeSmoke.cs", "PlayModeSmoke.Tests.asmdef")
+    if scripted:
+        names = names + _PLAYTEST_FILES
+    for fname in names:
         src = src_dir / fname
         if not src.exists():
             raise FileNotFoundError(f"Missing PlayMode smoke-test template: {src}")
@@ -432,6 +444,104 @@ def parse_nunit_results(xml_path: Path) -> PlaytestParseResult:
     return PlaytestParseResult(harness_ok=True, outcomes=outcomes)
 
 
+# ── Scripted playtest report (PlayModePlaytest.cs -> playtest_report.json) ──
+
+@dataclass
+class CriterionResult:
+    id: int
+    name: str
+    verdict: str   # "pass" | "fail" | "unmeasurable"
+    detail: str = ""
+
+
+@dataclass
+class ScriptedPlaytestReport:
+    """The parsed playtest_report.json. `harness_ok` False means the report is
+    missing or malformed — never inferred as a pass; every criterion is then
+    absent, not "pass"."""
+    harness_ok: bool
+    reason: str = ""
+    criteria: list[CriterionResult] = field(default_factory=list)
+    planned_seconds: float = 0.0
+    wall_seconds: float = 0.0
+    game_seconds: float = 0.0
+    console_errors: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    screenshots: list[str] = field(default_factory=list)
+
+    def count(self, verdict: str) -> int:
+        return sum(1 for c in self.criteria if c.verdict == verdict)
+
+    @property
+    def failures(self) -> list[CriterionResult]:
+        return [c for c in self.criteria if c.verdict == "fail"]
+
+    @property
+    def passed(self) -> bool:
+        """All eight graded and none failed. An unmeasurable criterion is not a
+        pass: it keeps this False so a blind spot can never read as green."""
+        return (self.harness_ok and len(self.criteria) == _CRITERION_COUNT
+                and self.count("pass") == _CRITERION_COUNT)
+
+    def render(self) -> str:
+        if not self.harness_ok:
+            return f"SCRIPTED PLAYTEST HARNESS FAILURE — {self.reason}"
+        lines = [f"SCRIPTED PLAYTEST {self.count('pass')}/{_CRITERION_COUNT} pass, "
+                 f"{self.count('fail')} fail, {self.count('unmeasurable')} unmeasurable "
+                 f"({self.wall_seconds:.0f} s wall, {self.game_seconds:.0f} s game)"]
+        tag = {"pass": "OK   ", "fail": "FAIL ", "unmeasurable": "?    "}
+        for c in sorted(self.criteria, key=lambda c: c.id):
+            lines.append(f"  {tag.get(c.verdict, '?    ')} {c.id} {c.name}: {c.detail}")
+        for note in self.notes:
+            lines.append(f"  note: {note}")
+        return "\n".join(lines)
+
+
+def parse_playtest_report(path: Path) -> ScriptedPlaytestReport:
+    """Parse playtest_report.json. Missing, malformed, wrongly-shaped or
+    incomplete reports are harness failures — the same loud-abstain rule as
+    parse_nunit_results (a crash and a clean run must never look alike)."""
+    path = Path(path)
+    if not path.exists():
+        return ScriptedPlaytestReport(False, f"no playtest report written: {path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return ScriptedPlaytestReport(False, f"could not read {path}: {exc}")
+    if not isinstance(raw, dict):
+        return ScriptedPlaytestReport(False, f"{path} is not a JSON object")
+
+    criteria: list[CriterionResult] = []
+    for item in raw.get("criteria") or []:
+        if not isinstance(item, dict):
+            return ScriptedPlaytestReport(False, "criteria entry is not an object")
+        verdict = str(item.get("verdict", ""))
+        if verdict not in _VERDICTS:
+            return ScriptedPlaytestReport(
+                False, f"criterion {item.get('id')} has unknown verdict {verdict!r}")
+        criteria.append(CriterionResult(
+            id=int(item.get("id", 0)), name=str(item.get("name", "?")),
+            verdict=verdict, detail=str(item.get("detail", ""))))
+
+    harness_ok = bool(raw.get("harness_ok"))
+    reason = ""
+    if not harness_ok:
+        reason = str(raw.get("harness_note") or "harness did not complete the run")
+    elif sorted(c.id for c in criteria) != list(range(1, _CRITERION_COUNT + 1)):
+        harness_ok = False
+        reason = (f"report grades criteria {sorted(c.id for c in criteria)}, "
+                  f"expected 1..{_CRITERION_COUNT} exactly once each")
+    return ScriptedPlaytestReport(
+        harness_ok=harness_ok, reason=reason, criteria=criteria,
+        planned_seconds=float(raw.get("planned_seconds") or 0),
+        wall_seconds=float(raw.get("wall_seconds") or 0),
+        game_seconds=float(raw.get("game_seconds") or 0),
+        console_errors=[str(e) for e in raw.get("console_errors") or []],
+        notes=[str(n) for n in raw.get("notes") or []],
+        screenshots=[str(x) for x in raw.get("screenshots") or []],
+    )
+
+
 # ── Orchestration ────────────────────────────────────────────────────────────
 
 @dataclass
@@ -443,6 +553,7 @@ class PlaytestPhaseResult:
     render_health: Optional[RenderHealthResult] = None
     screenshot_path: Optional[Path] = None
     visual_diff: Optional[ScreenshotDiffResult] = None
+    scripted: Optional[ScriptedPlaytestReport] = None
 
     def render(self) -> str:
         """Plain-text summary, worst-first — mirrors PlayabilityReport.render()'s
@@ -450,6 +561,12 @@ class PlaytestPhaseResult:
         markup=False))."""
         if not self.parse.harness_ok:
             return f"PLAYTEST HARNESS FAILURE — {self.parse.reason}"
+        text = self._render_smoke()
+        if self.scripted is not None:
+            text += "\n" + self.scripted.render()
+        return text
+
+    def _render_smoke(self) -> str:
         n_pass = sum(1 for o in self.parse.outcomes if o.outcome == "passed")
         n_fail = len(self.parse.failures)
         if self.render_health is not None and not self.render_health.ok:
@@ -493,18 +610,27 @@ def run_playtest_phase(
     timeout: int = 900,
     reference_image: Optional[Path] = None,
     spatial_fusion: Optional[Path] = None,
+    scripted: bool = False,
 ) -> PlaytestPhaseResult:
     """Drop the PlayMode test assembly, run Unity in batchmode against
     `project_root`, and report pass/fail. Caller resolves `editor` (mirrors
     every _run_compile_check call site — this module never imports
-    unity_cli, which would be circular)."""
+    unity_cli, which would be circular).
+
+    `scripted=True` additionally runs PlayModePlaytest.cs (the ~60 s bot) and
+    parses playtest_report.json into `result.scripted`; any criterion that
+    fails, or is unmeasurable, makes the exit code 1. Off by default so the
+    smoke path is unchanged."""
     project_root = Path(project_root)
     results_path = project_root / _RESULTS_FILENAME
     log_path = project_root / _LOG_FILENAME
     screenshot_path = project_root / _SCREENSHOT_FILENAME
     # Stale artifacts from a previous run would mask a crash — clear them,
     # same as unity_cli._run_compile_check does for compile_report.json/compile.log.
-    for stale in (results_path, log_path, screenshot_path):
+    report_path = project_root / _REPORT_FILENAME
+    stale_files = [results_path, log_path, screenshot_path, report_path,
+                   *(project_root / n for n in _SCRIPTED_SHOTS)]
+    for stale in stale_files:
         try:
             stale.unlink()
         except OSError:
@@ -526,7 +652,7 @@ def run_playtest_phase(
             merge_test_framework_manifest(manifest_path)
         cache_report = prime_test_framework_cache(cache_dir, global_cache_root)
 
-    drop_playtest_assembly(project_root, template_dir)
+    drop_playtest_assembly(project_root, template_dir, scripted=scripted)
     try:
         # Warm-up pass in its OWN process launch first — see
         # _drop_warmup_compilecheck's docstring for why -runTests races an
@@ -597,9 +723,14 @@ def run_playtest_phase(
         except ScreenshotDiffError as exc:
             visual_diff = ScreenshotDiffResult(ok=False, reason=str(exc))
 
+    scripted_report = parse_playtest_report(report_path) if scripted else None
+
     if not parse.harness_ok:
         exit_code = 2
+    elif scripted_report is not None and not scripted_report.harness_ok:
+        exit_code = 2
     elif (parse.failures
+          or (scripted_report is not None and not scripted_report.passed)
           or (render_health is not None and not render_health.ok)
           or (visual_diff is not None and not visual_diff.ok)):
         exit_code = 1
@@ -610,5 +741,5 @@ def run_playtest_phase(
         exit_code=exit_code, parse=parse, log_path=log_path, cache_report=cache_report,
         render_health=render_health,
         screenshot_path=screenshot_path if screenshot_path.exists() else None,
-        visual_diff=visual_diff,
+        visual_diff=visual_diff, scripted=scripted_report,
     )

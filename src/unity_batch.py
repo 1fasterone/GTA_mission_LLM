@@ -988,9 +988,12 @@ def default_create_command(*, python: str, repo_root: Path, brief: Path, config:
 
 
 def default_verify_command(*, python: str, repo_root: Path, project: Path,
-                           config: Path) -> list[str]:
-    return [python, "-u", str(repo_root / "unity_cli.py"), "e2e-verify", str(project),
-            "--playtest", "--timeout", str(VERIFY_TIMEOUT_SECONDS), "--config", str(config)]
+                           config: Path, scripted: bool = False) -> list[str]:
+    cmd = [python, "-u", str(repo_root / "unity_cli.py"), "e2e-verify", str(project),
+           "--playtest", "--timeout", str(VERIFY_TIMEOUT_SECONDS), "--config", str(config)]
+    if scripted:
+        cmd.append("--scripted")   # the ~60 s bot playtest, 8 criteria (docs/PLAYABLE_RESET_PLAN.md)
+    return cmd
 
 
 @dataclass
